@@ -81,6 +81,10 @@ pub enum MsgKind {
     FileAck = 0x19,
     Blob = 0x1a,
     PullFileRequest = 0x1b,
+    RootsRequest = 0x1c,
+    RootsReply = 0x1d,
+    DeleteRequest = 0x1e,
+    DeleteReply = 0x1f,
 }
 
 impl MsgKind {
@@ -107,6 +111,10 @@ impl MsgKind {
             0x19 => Some(MsgKind::FileAck),
             0x1a => Some(MsgKind::Blob),
             0x1b => Some(MsgKind::PullFileRequest),
+            0x1c => Some(MsgKind::RootsRequest),
+            0x1d => Some(MsgKind::RootsReply),
+            0x1e => Some(MsgKind::DeleteRequest),
+            0x1f => Some(MsgKind::DeleteReply),
             _ => None,
         }
     }
@@ -410,6 +418,24 @@ pub struct FileEntry {
     pub size: u64,
     pub modified_ms: u64,
     pub is_image: bool,
+}
+
+/// A whitelisted browse root advertised to the paired host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RootInfo {
+    pub id: String,
+    pub label: String,
+}
+
+/// Empty request body: asks the peer for its browse roots.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RootsRequestMsg {}
+
+/// Asks the peer to delete one file inside a whitelisted root.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeleteRequestMsg {
+    pub root: String,
+    pub rel: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

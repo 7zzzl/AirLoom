@@ -4,25 +4,28 @@
   "version": "0.1.0",
   "identifier": "app.airloom.desktop",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../src"
   },
   "app": {
     "windows": [
       {
         "label": "main",
         "title": "AirLoom",
-        "width": 460,
-        "height": 780,
-        "minWidth": 360,
+        "width": 420,
+        "height": 680,
+        "minWidth": 380,
         "minHeight": 560,
         "resizable": true,
+        "decorations": true,
         "theme": "Light",
-        "backgroundColor": "#F7F8FA"
+        "backgroundColor": "#F7F8FA",
+        "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
-    }
+      "csp": null
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,

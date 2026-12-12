@@ -24,11 +24,11 @@ use crate::pairing::{
 };
 use crate::protocol::{
     now_ms, read_frame, read_json_frame, write_frame, write_json_frame, ClipboardImageMeta,
-    ClipboardTextMsg, DirListRequestMsg, FileAckMsg, FileEndMsg, FileEntry, FileResumeMsg,
-    FileStartMsg, HandshakeRequest, HandshakeResponse, HeartbeatMsg, ImageTarget, MsgKind,
-    NotificationMsg, PullFileRequestMsg, Reply, StreamType, ThumbnailData, ThumbnailRequestMsg,
-    TransferAction, TransferControlMsg, ALPN, CHUNK_SIZE, MAX_CLIPBOARD_IMAGE, MAX_CLIPBOARD_TEXT,
-    MAX_REL_PATH, PROTOCOL_VERSION,
+    ClipboardTextMsg, DeleteRequestMsg, DirListRequestMsg, FileAckMsg, FileEndMsg, FileEntry,
+    FileResumeMsg, FileStartMsg, HandshakeRequest, HandshakeResponse, HeartbeatMsg, ImageTarget,
+    MsgKind, NotificationMsg, PullFileRequestMsg, Reply, RootInfo, RootsRequestMsg, StreamType,
+    ThumbnailData, ThumbnailRequestMsg, TransferAction, TransferControlMsg, ALPN, CHUNK_SIZE,
+    MAX_CLIPBOARD_IMAGE, MAX_CLIPBOARD_TEXT, MAX_REL_PATH, PROTOCOL_VERSION,
 };
 use crate::sync::{clipboard_hash_text, ClipboardDeduper, NotificationDeduper};
 use crate::transport::iroh::{parse_node_id, IrohConfig as IrohEndpointConfig, IrohTransport, RelayConfig as IrohRelayConfig};
@@ -516,6 +516,45 @@ impl AirLoomCore {
         let reply: Reply<ThumbnailData> = self.roundtrip(&conn, MsgKind::ThumbnailRequest, &payload).await?;
         let data = reply.into_result().map_err(CoreError::Transfer)?;
         data.to_bytes()
+    }
+
+    /// Lists the browse roots this host exposes to the peer.
+    pub fn roots(&self) -> Vec<RootInfo> {
+        self.files
+            .roots()
+            .iter()
+            .map(|root| RootInfo {
+                id: root.id.clone(),
+                label: root.label.clone(),
+            })
+            .collect()
+    }
+
+    /// Lists the browse roots of the paired peer.
+    pub async fn list_remote_roots(&self) -> Result<Vec<RootInfo>> {
+        let conn = self.active_conn()?;
+        let payload = serde_json::to_vec(&RootsRequestMsg::default())?;
+        let reply: Reply<Vec<RootInfo>> = self
+            .roundtrip(&conn, MsgKind::RootsRequest, &payload)
+            .await?;
+        reply.into_result().map_err(CoreError::PathRejected)
+    }
+
+    /// Deletes one file inside a whitelisted root on the paired peer.
+    ///
+    /// Directories are refused: the UI only offers per-file deletion.
+    pub async fn delete_remote(&self, root: &str, rel: &str) -> Result<()> {
+        let conn = self.active_conn()?;
+        let req = DeleteRequestMsg {
+            root: root.to_string(),
+            rel: rel.to_string(),
+        };
+        let payload = serde_json::to_vec(&req)?;
+        let reply: Reply<()> = self
+            .roundtrip(&conn, MsgKind::DeleteRequest, &payload)
+            .await?;
+        reply.into_result().map_err(CoreError::Transfer)?;
+        Ok(())
     }
 
     // -- file transfer -------------------------------------------------------
@@ -1072,6 +1111,33 @@ impl AirLoomCore {
             MsgKind::PullFileRequest => {
                 let req: PullFileRequestMsg = serde_json::from_slice(&payload)?;
                 self.serve_pull_file(stream, req).await?;
+            }
+            MsgKind::RootsRequest => {
+                let reply: Reply<Vec<RootInfo>> = Reply::Ok(self.roots());
+                write_json_frame(&mut stream.send, MsgKind::RootsReply, &reply).await?;
+                stream.send.shutdown().await?;
+            }
+            MsgKind::DeleteRequest => {
+                let req: DeleteRequestMsg = serde_json::from_slice(&payload)?;
+                let result = async {
+                    let path = self.files.resolve(&req.root, &req.rel)?;
+                    let meta = std::fs::metadata(&path)?;
+                    if meta.is_dir() {
+                        return Err(CoreError::Unsupported(
+                            "directories cannot be deleted remotely".into(),
+                        ));
+                    }
+                    tokio::fs::remove_file(&path).await?;
+                    log_info!("files", "deleted {} at peer request", path.display());
+                    Ok::<(), CoreError>(())
+                }
+                .await;
+                let reply: Reply<()> = match result {
+                    Ok(()) => Reply::Ok(()),
+                    Err(err) => Reply::Err(err.to_string()),
+                };
+                write_json_frame(&mut stream.send, MsgKind::DeleteReply, &reply).await?;
+                stream.send.shutdown().await?;
             }
             other => {
                 return Err(CoreError::protocol(format!(

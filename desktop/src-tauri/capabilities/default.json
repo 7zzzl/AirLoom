@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal capability for the AirLoom shell window.",
+  "description": "AirLoom main window capabilities.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "notification:default",
+    "autostart:default",
+    "global-shortcut:default"
+  ]
 }

@@ -32,5 +32,5 @@ pub use node::{
     TransferDirection, TransferState, TransferUpdate,
 };
 pub use pairing::{PairingPayload, TrustStore, TrustedPeer};
-pub use protocol::FileEntry;
+pub use protocol::{FileEntry, ImageTarget, NotificationMsg, TransferAction};
 pub use transport::{ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind};
