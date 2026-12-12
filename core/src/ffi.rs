@@ -19,14 +19,14 @@ use crate::transport::ChannelKind;
 /// Errors crossing the FFI boundary (rich errors in Kotlin: `FfiException`).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
-    #[error("{message}")]
-    Core { message: String },
+    #[error("{msg}")]
+    Core { msg: String },
 }
 
 impl From<CoreError> for FfiError {
     fn from(err: CoreError) -> Self {
         FfiError::Core {
-            message: err.to_string(),
+            msg: err.to_string(),
         }
     }
 }
@@ -34,7 +34,7 @@ impl From<CoreError> for FfiError {
 impl From<std::io::Error> for FfiError {
     fn from(err: std::io::Error) -> Self {
         FfiError::Core {
-            message: format!("i/o: {err}"),
+            msg: format!("i/o: {err}"),
         }
     }
 }
@@ -44,6 +44,13 @@ impl From<std::io::Error> for FfiError {
 pub struct FfiRoot {
     pub id: String,
     pub path: String,
+}
+
+/// A directory exposed by the *remote* peer.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiRemoteRoot {
+    pub id: String,
+    pub label: String,
 }
 
 /// Construction parameters for [`AirLoomClient`].
@@ -483,6 +490,20 @@ impl AirLoomClient {
             .collect())
     }
 
+    /// Roots the paired computer currently exposes to this phone.
+    pub async fn remote_roots(&self) -> Result<Vec<FfiRemoteRoot>, FfiError> {
+        Ok(self
+            .core
+            .list_remote_roots()
+            .await?
+            .into_iter()
+            .map(|root| FfiRemoteRoot {
+                id: root.id,
+                label: root.label,
+            })
+            .collect())
+    }
+
     pub async fn request_thumbnail(&self, root: String, rel: String) -> Result<Vec<u8>, FfiError> {
         Ok(self.core.request_thumbnail(&root, &rel).await?)
     }
@@ -490,6 +511,12 @@ impl AirLoomClient {
     /// Pushes one whitelisted local file to the peer; returns a transfer id.
     pub async fn push_file(&self, root: String, rel: String) -> Result<String, FfiError> {
         Ok(self.core.push_file(&root, &rel).await?)
+    }
+
+    /// Deletes a remote file inside one of the peer's whitelisted roots.
+    pub async fn delete_remote(&self, root: String, rel: String) -> Result<(), FfiError> {
+        self.core.delete_remote(&root, &rel).await?;
+        Ok(())
     }
 
     /// Downloads one remote file into the output directory; returns a transfer id.

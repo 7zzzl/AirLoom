@@ -1,4 +1,4 @@
-package app.airloom.android.ui
+package com.airloom.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize

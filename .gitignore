@@ -14,10 +14,14 @@ dist/
 .gradle/
 android/local.properties
 android/**/build/
+android/.kotlin/
+android/app/src/main/jniLibs/**/*.so
+!android/app/src/main/jniLibs/.gitkeep
 *.apk
 *.aab
 *.jks
 *.keystore
+.toolchain/
 
 # IDE
 .idea/

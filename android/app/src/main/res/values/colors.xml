@@ -6,4 +6,5 @@
     <color name="airloom_muted">#6B7280</color>
     <color name="airloom_line">#E5E7EB</color>
     <color name="airloom_green">#22C55E</color>
+    <color name="airloom_icon_bg">#F7F8FA</color>
 </resources>

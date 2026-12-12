@@ -1,4 +1,4 @@
-package app.airloom.android.ui.theme
+package com.airloom.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
