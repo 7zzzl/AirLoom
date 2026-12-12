@@ -68,6 +68,7 @@ import com.airloom.app.BuildConfig
 import com.airloom.app.sync.ClipboardBridge
 import com.airloom.app.sync.CoreHolder
 import com.airloom.app.sync.ShizukuBridge
+import com.airloom.app.util.runCatchingCancellable
 import com.airloom.app.ui.theme.AirCard
 import com.airloom.app.ui.theme.AirCharcoal
 import com.airloom.app.ui.theme.AirDanger
@@ -113,7 +114,7 @@ fun SettingsScreen(
     var trusted by remember { mutableStateOf<List<FfiTrustedPeer>>(emptyList()) }
 
     LaunchedEffect(Unit) {
-        runCatching { CoreHolder.trustedPeers() }.onSuccess { trusted = it }
+        runCatchingCancellable { CoreHolder.trustedPeers() }.onSuccess { trusted = it }
     }
 
     Column(
@@ -274,7 +275,7 @@ fun SettingsScreen(
                             }
                             TextButton(onClick = {
                                 scope.launch {
-                                    runCatching { CoreHolder.forgetPeer(peer.nodeId) }
+                                    runCatchingCancellable { CoreHolder.forgetPeer(peer.nodeId) }
                                         .onSuccess {
                                             trusted = trusted.filterNot { it.nodeId == peer.nodeId }
                                             onToast("已移除 ${peer.deviceName}")
@@ -297,7 +298,7 @@ fun SettingsScreen(
                 SectionCard("诊断") {
                     SettingRow("导出连接日志", "排查配对与传输问题") {
                         scope.launch {
-                            runCatching { CoreHolder.exportLogs() }
+                            runCatchingCancellable { CoreHolder.exportLogs() }
                                 .onSuccess {
                                     logs = it
                                     showLogs = true
@@ -375,7 +376,7 @@ fun SettingsScreen(
                     type = "text/plain"
                     putExtra(Intent.EXTRA_TEXT, logs)
                 }
-                runCatching { context.startActivity(Intent.createChooser(intent, "分享日志")) }
+                runCatchingCancellable { context.startActivity(Intent.createChooser(intent, "分享日志")) }
                 showLogs = false
             }) { Text("分享") } },
         )
@@ -409,7 +410,7 @@ private fun PermissionsCard(context: Context, mode: ClipboardMode, onToast: (Str
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         PermissionRow("所有文件访问（电脑互访）", allFiles) {
-            runCatching {
+            runCatchingCancellable {
                 context.startActivity(
                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
                 )
@@ -531,7 +532,7 @@ private fun AppPickerDialog(selected: Set<String>, onDismiss: () -> Unit, onSave
         pm.queryIntentActivities(intent, 0)
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
-            .map { info -> info.packageName to runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(info.packageName) }
+            .map { info -> info.packageName to runCatchingCancellable { pm.getApplicationLabel(info).toString() }.getOrDefault(info.packageName) }
             .sortedBy { it.second.lowercase() }
     }
     AlertDialog(

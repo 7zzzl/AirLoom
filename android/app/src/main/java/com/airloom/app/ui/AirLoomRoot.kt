@@ -28,6 +28,7 @@ import com.airloom.app.ui.theme.AirCanvas
 import com.airloom.app.ui.theme.AirCard
 import com.airloom.app.ui.theme.AirInk
 import com.airloom.app.ui.theme.airCard
+import com.airloom.app.util.runCatchingCancellable
 import kotlinx.coroutines.launch
 
 /** Single-column shell: home feed or the settings page, never a tab bar or drawer. */
@@ -44,7 +45,7 @@ fun AirLoomRoot() {
     val error by CoreHolder.error.collectAsState()
 
     LaunchedEffect(Unit) {
-        runCatching { CoreHolder.ensureClient() }
+        runCatchingCancellable { CoreHolder.ensureClient() }
         CoreHolder.refreshStatus()
     }
     LaunchedEffect(error) {
@@ -95,9 +96,9 @@ fun AirLoomRoot() {
                     onOpenSettings = { showSettings = true },
                     onPair = {
                         showPairing = true
-                        scope.launch { runCatching { CoreHolder.refreshPairing() } }
+                        scope.launch { runCatchingCancellable { CoreHolder.refreshPairing() } }
                     },
-                    onReconnect = { scope.launch { runCatching { CoreHolder.reconnect() } } },
+                    onReconnect = { scope.launch { runCatchingCancellable { CoreHolder.reconnect() } } },
                     onToast = { message -> scope.launch { snackbar.showSnackbar(message) } },
                 )
             }

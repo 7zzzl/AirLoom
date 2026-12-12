@@ -55,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.airloom.app.sync.CoreHolder
 import com.airloom.app.util.QrUtil
+import com.airloom.app.util.runCatchingCancellable
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -72,7 +73,7 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
     val bitmap = remember(pairing?.text) { pairing?.text?.let { QrUtil.generate(it) } }
 
     LaunchedEffect(Unit) {
-        runCatching { CoreHolder.refreshPairing() }.onFailure { onToast(CoreHolder.exceptionMessage(it)) }
+        runCatchingCancellable { CoreHolder.refreshPairing() }.onFailure { onToast(CoreHolder.exceptionMessage(it)) }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -127,7 +128,7 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
                         onClick = {
                             busy = true
                             scope.launch {
-                                runCatching { CoreHolder.refreshPairing() }
+                                runCatchingCancellable { CoreHolder.refreshPairing() }
                                 busy = false
                             }
                         },
@@ -145,7 +146,7 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
             onResult = { text ->
                 scanning = false
                 scope.launch {
-                    runCatching { CoreHolder.pairWithText(text) }
+                    runCatchingCancellable { CoreHolder.pairWithText(text) }
                         .onSuccess { result ->
                             onToast("已配对 ${result.deviceName}")
                             onPaired()
@@ -196,7 +197,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onResult: (String) -> Unit) {
                             update = { previewView ->
                                 val providerFuture = ProcessCameraProvider.getInstance(context)
                                 providerFuture.addListener({
-                                    runCatching {
+                                    runCatchingCancellable {
                                         val provider = providerFuture.get()
                                         val preview = Preview.Builder().build().also {
                                             it.surfaceProvider = previewView.surfaceProvider
@@ -239,7 +240,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onResult: (String) -> Unit) {
     }
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { executor.shutdown() }
+            runCatchingCancellable { executor.shutdown() }
         }
     }
 }

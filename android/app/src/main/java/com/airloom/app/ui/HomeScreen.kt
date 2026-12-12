@@ -118,6 +118,7 @@ import com.airloom.app.ui.theme.HeroShape
 import com.airloom.app.ui.theme.PillShape
 import com.airloom.app.ui.theme.airCard
 import com.airloom.app.util.humanSize
+import com.airloom.app.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -200,7 +201,7 @@ fun HomeScreen(
                         bottom = contentPadding.calculateBottomPadding() + 14.dp,
                     ),
                 onAction = { id, action ->
-                    scope.launch { runCatching { CoreHolder.controlTransfer(id, action) } }
+                    scope.launch { runCatchingCancellable { CoreHolder.controlTransfer(id, action) } }
                 },
             )
         }
@@ -692,7 +693,7 @@ private fun ImageFeedCard(
     fun copyOriginal() {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                runCatching { copyImageToClipboard(context, item, preview) }.getOrDefault(false)
+                runCatchingCancellable { copyImageToClipboard(context, item, preview) }.getOrDefault(false)
             }
             onToast(if (ok) "原图已复制" else "复制失败")
         }
@@ -804,7 +805,7 @@ private fun FileFeedCard(
         if (intent == null) {
             onToast("无法打开文件")
         } else {
-            runCatching { context.startActivity(intent) }
+            runCatchingCancellable { context.startActivity(intent) }
                 .onSuccess { onToast("正在打开") }
                 .onFailure { onToast("无法打开文件") }
         }
@@ -1013,11 +1014,11 @@ private fun CircleOverlayButton(
 @Composable
 private fun LinkBookmark(url: String, onToast: (String) -> Unit) {
     val context = LocalContext.current
-    val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty().ifBlank { "链接" }
+    val host = runCatchingCancellable { Uri.parse(url).host }.getOrNull().orEmpty().ifBlank { "链接" }
 
     fun open() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        val ok = runCatching { context.startActivity(intent) }.isSuccess
+        val ok = runCatchingCancellable { context.startActivity(intent) }.isSuccess
         if (!ok) onToast("无法打开链接")
     }
 
@@ -1093,7 +1094,7 @@ private fun FileHeroCard(
             return@rememberLauncherForActivityResult
         }
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val name = displayName(context, uri) ?: "upload-${System.currentTimeMillis()}"
                 val dir = File(context.cacheDir, "share").apply { mkdirs() }
                 val target = File(dir, name.replace('/', '_'))
@@ -1219,7 +1220,7 @@ private fun FileBrowser(
 
     LaunchedEffect(Unit) {
         if (roots.isEmpty()) {
-            runCatching { CoreHolder.remoteRoots() }
+            runCatchingCancellable { CoreHolder.remoteRoots() }
                 .onSuccess {
                     roots = it
                     if (it.isNotEmpty()) rootId = it.first().id
@@ -1230,7 +1231,7 @@ private fun FileBrowser(
     LaunchedEffect(rootId, path) {
         loading = true
         error = null
-        runCatching { CoreHolder.listDir(rootId, path.joinToString("/")) }
+        runCatchingCancellable { CoreHolder.listDir(rootId, path.joinToString("/")) }
             .onSuccess { list ->
                 entries = list.sortedWith(compareByDescending<FfiEntry> { it.isDir }.thenBy { it.name.lowercase() })
             }
@@ -1241,7 +1242,7 @@ private fun FileBrowser(
     fun download(entry: FfiEntry) {
         val action = {
             scope.launch {
-                runCatching {
+                runCatchingCancellable {
                     val saved = CoreHolder.download(rootId, (path + entry.name).joinToString("/"), entry.name)
                     onToast("已保存: $saved")
                     FeedAdd.saved(entry.name, saved)
@@ -1257,7 +1258,7 @@ private fun FileBrowser(
     }
     fun copyImage(entry: FfiEntry) {
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val saved = CoreHolder.download(rootId, (path + entry.name).joinToString("/"), entry.name)
                 val bytes = File(saved).readBytes()
                 ClipboardBridge.writeRemoteImage(context, bytes)
@@ -1267,7 +1268,7 @@ private fun FileBrowser(
     }
     fun delete(entry: FfiEntry) {
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 CoreHolder.deleteRemote(rootId, (path + entry.name).joinToString("/"))
                 entries = entries.filterNot { it.name == entry.name }
                 onToast("已删除 ${entry.name}")
@@ -1681,7 +1682,7 @@ private fun Thumbnail(rootId: String, rel: String, modifier: Modifier = Modifier
     // Remote thumbnails are cached by root/relative path for this session.
     var bitmap by remember(rootId, rel) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(rootId, rel) {
-        runCatching { ThumbCache.thumbnail(rootId, rel) }.onSuccess { bitmap = it }
+        runCatchingCancellable { ThumbCache.thumbnail(rootId, rel) }.onSuccess { bitmap = it }
     }
     val bmp = bitmap
     if (bmp != null) {
@@ -1710,7 +1711,7 @@ private object ThumbCache {
     suspend fun thumbnail(rootId: String, rel: String): Bitmap? {
         val key = "$rootId/$rel"
         map[key]?.let { return it }
-        return runCatching {
+        return runCatchingCancellable {
             val bytes = CoreHolder.thumbnail(rootId, rel)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { map[key] = it }
         }.getOrNull()
@@ -1920,9 +1921,9 @@ private fun sampleSize(width: Int, height: Int, target: Int): Int {
 }
 
 /** Decodes a `data:image/...;base64,...` URL into a downsampled preview. */
-private fun decodeDataUrlPreview(dataUrl: String): PreviewImage? = runCatching {
+private fun decodeDataUrlPreview(dataUrl: String): PreviewImage? = runCatchingCancellable {
     val comma = dataUrl.indexOf(',')
-    if (comma <= 0) return@runCatching null
+    if (comma <= 0) return@runCatchingCancellable null
     val meta = dataUrl.substring(0, comma)
     val payload = dataUrl.substring(comma + 1)
     val bytes = if (meta.contains("base64", ignoreCase = true)) {
@@ -1935,7 +1936,7 @@ private fun decodeDataUrlPreview(dataUrl: String): PreviewImage? = runCatching {
     val options = BitmapFactory.Options().apply {
         inSampleSize = sampleSize(bounds.outWidth.coerceAtLeast(1), bounds.outHeight.coerceAtLeast(1), 1400)
     }
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return@runCatching null
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return@runCatchingCancellable null
     PreviewImage(
         bitmap = bitmap,
         width = if (bounds.outWidth > 0) bounds.outWidth else bitmap.width,
@@ -1943,14 +1944,14 @@ private fun decodeDataUrlPreview(dataUrl: String): PreviewImage? = runCatching {
     )
 }.getOrNull()
 
-private fun decodeFilePreview(path: String): PreviewImage? = runCatching {
+private fun decodeFilePreview(path: String): PreviewImage? = runCatchingCancellable {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatchingCancellable null
     val options = BitmapFactory.Options().apply {
         inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, 1400)
     }
-    val bitmap = BitmapFactory.decodeFile(path, options) ?: return@runCatching null
+    val bitmap = BitmapFactory.decodeFile(path, options) ?: return@runCatchingCancellable null
     PreviewImage(bitmap = bitmap, width = bounds.outWidth, height = bounds.outHeight)
 }.getOrNull()
 
@@ -1971,14 +1972,14 @@ private fun rememberPreviewImage(item: FeedItem): PreviewImage? {
 }
 
 private fun copyImageToClipboard(context: Context, item: FeedItem, preview: PreviewImage?): Boolean =
-    runCatching {
+    runCatchingCancellable {
         val path = item.path
         if (path != null && File(path).exists()) {
             val bytes = File(path).readBytes()
             val format = normalizeImageFormat(path.substringAfterLast('.', "png"))
             ClipboardBridge.writeRemoteImage(context, bytes, format) != null
         } else {
-            val bitmap = preview?.bitmap ?: return@runCatching false
+            val bitmap = preview?.bitmap ?: return@runCatchingCancellable false
             val out = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             ClipboardBridge.writeRemoteImage(context, out.toByteArray(), "png") != null
@@ -1995,7 +1996,7 @@ private fun normalizeImageFormat(ext: String): String = when (ext.lowercase(Loca
 
 // -- Platform helpers ----------------------------------------------------------------
 
-private fun displayName(context: Context, uri: Uri): String? = runCatching {
+private fun displayName(context: Context, uri: Uri): String? = runCatchingCancellable {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
     }
@@ -2006,7 +2007,7 @@ private fun copyText(context: Context, text: String) {
     cm.setPrimaryClip(ClipData.newPlainText("AirLoom", text))
 }
 
-private fun openLocal(context: Context, path: String): Intent? = runCatching {
+private fun openLocal(context: Context, path: String): Intent? = runCatchingCancellable {
     val file = File(path)
     val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
     Intent(Intent.ACTION_VIEW).apply {
@@ -2015,7 +2016,7 @@ private fun openLocal(context: Context, path: String): Intent? = runCatching {
     }
 }.getOrNull()
 
-private fun isMobileData(context: Context): Boolean = runCatching {
+private fun isMobileData(context: Context): Boolean = runCatchingCancellable {
     val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
