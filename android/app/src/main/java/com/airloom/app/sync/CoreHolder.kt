@@ -222,6 +222,12 @@ object CoreHolder {
         _feed.value = FeedStore.get(appContext).list()
     }
 
+    /** UI-only: drops one feed row and republishes the list. */
+    fun removeFeed(id: String) {
+        FeedStore.get(appContext).remove(id)
+        _feed.value = FeedStore.get(appContext).list()
+    }
+
     fun clearFeed() {
         FeedStore.get(appContext).clear()
         _feed.value = emptyList()

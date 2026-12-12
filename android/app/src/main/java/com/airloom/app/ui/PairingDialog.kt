@@ -76,9 +76,13 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 12.dp,
+        ) {
             Column(
-                Modifier.padding(20.dp),
+                Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text("配对设备", color = Color(0xFF111827), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -174,8 +178,12 @@ fun QrScannerDialog(onDismiss: () -> Unit, onResult: (String) -> Unit) {
     var delivered by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
-            Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("扫描电脑端二维码", color = Color(0xFF111827), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.size(260.dp).background(Color(0xFFF3F4F6))) {

@@ -9,18 +9,27 @@ import androidx.compose.ui.graphics.Color
 // Hard light theme only. Never consult the system dark setting and never add
 // a dark color scheme: SPEC.md §2.1.
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF111827),
+    primary = AirCharcoal,
     onPrimary = Color(0xFFFFFFFF),
-    secondary = Color(0xFF6B7280),
+    primaryContainer = Color(0xFFF1F3F7),
+    onPrimaryContainer = AirCharcoal,
+    secondary = AirBlue,
     onSecondary = Color(0xFFFFFFFF),
-    tertiary = Color(0xFF22C55E),
-    background = Color(0xFFF7F8FA),
-    onBackground = Color(0xFF111827),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFF3F4F6),
-    onSurfaceVariant = Color(0xFF6B7280),
-    outline = Color(0xFFE5E7EB),
+    secondaryContainer = AirBlueSoft,
+    onSecondaryContainer = AirBlue,
+    tertiary = AirGreen,
+    onTertiary = Color(0xFFFFFFFF),
+    background = AirCanvas,
+    onBackground = AirInk,
+    surface = AirCard,
+    onSurface = AirInk,
+    surfaceVariant = Color(0xFFF1F4F9),
+    onSurfaceVariant = AirSub,
+    outline = AirLine,
+    outlineVariant = Color(0xFFEDF0F5),
+    error = AirDanger,
+    onError = Color(0xFFFFFFFF),
+    scrim = Color(0x33181B25),
 )
 
 @Composable

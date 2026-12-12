@@ -68,14 +68,24 @@ import com.airloom.app.BuildConfig
 import com.airloom.app.sync.ClipboardBridge
 import com.airloom.app.sync.CoreHolder
 import com.airloom.app.sync.ShizukuBridge
+import com.airloom.app.ui.theme.AirCard
+import com.airloom.app.ui.theme.AirCharcoal
+import com.airloom.app.ui.theme.AirDanger
+import com.airloom.app.ui.theme.AirFaint
+import com.airloom.app.ui.theme.AirGreen
+import com.airloom.app.ui.theme.AirHairline
+import com.airloom.app.ui.theme.AirInk
+import com.airloom.app.ui.theme.AirLine
+import com.airloom.app.ui.theme.AirSub
+import com.airloom.app.ui.theme.airCard
 import kotlinx.coroutines.launch
 import uniffi.airloom_core.FfiStatus
 import uniffi.airloom_core.FfiTrustedPeer
 
-private val Ink = Color(0xFF111827)
-private val Muted = Color(0xFF6B7280)
-private val Faint = Color(0xFF9CA3AF)
-private val Line = Color(0xFFE5E7EB)
+private val Ink = AirInk
+private val Muted = AirSub
+private val Faint = AirFaint
+private val Line = AirLine
 
 @Composable
 fun SettingsScreen(
@@ -112,15 +122,32 @@ fun SettingsScreen(
             .padding(contentPadding)
             .padding(horizontal = 16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "返回", tint = Ink)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .airCard(shape = androidx.compose.foundation.shape.CircleShape, elevation = 5.dp)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Ink,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            Text("设置", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(12.dp))
+            Text("设置", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(bottom = 40.dp),
         ) {
             item { PermissionsCard(context, clipboardMode, onToast) }
             item {
@@ -133,7 +160,7 @@ fun SettingsScreen(
                         Switch(checked = clipboardEnabled, onCheckedChange = {
                             clipboardEnabled = it
                             settings.clipboardEnabled = it
-                        }, colors = SwitchDefaults.colors(checkedTrackColor = Ink))
+                        }, colors = airSwitchColors())
                     }
                     ClipboardMode.entries.forEach { mode ->
                         Row(
@@ -203,7 +230,7 @@ fun SettingsScreen(
                         Switch(checked = notificationForward, onCheckedChange = {
                             notificationForward = it
                             settings.notificationForward = it
-                        }, colors = SwitchDefaults.colors(checkedTrackColor = Ink))
+                        }, colors = airSwitchColors())
                     }
                     Row(
                         Modifier.fillMaxWidth().clickable { showAppPicker = true }.padding(vertical = 10.dp),
@@ -399,12 +426,21 @@ private fun PermissionsCard(context: Context, mode: ClipboardMode, onToast: (Str
 }
 
 @Composable
+private fun airSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = AirCharcoal,
+    uncheckedThumbColor = Color.White,
+    uncheckedTrackColor = Color(0xFFE2E8F0),
+    uncheckedBorderColor = Color(0xFFCBD5E1),
+)
+
+@Composable
 private fun PermissionRow(title: String, granted: Boolean, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(
             Icons.Filled.Check,
             contentDescription = null,
-            tint = if (granted) Color(0xFF16A34A) else Color(0xFFD1D5DB),
+            tint = if (granted) AirGreen else Color(0xFFDCE3EC),
             modifier = Modifier.size(15.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -419,18 +455,26 @@ private fun PermissionRow(title: String, granted: Boolean, action: () -> Unit) {
 
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        elevation = CardDefaults.cardElevation(0.dp),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .airCard(
+                shape = RoundedCornerShape(20.dp),
+                elevation = 8.dp,
+                color = AirCard,
+                outline = AirHairline,
+            )
+            .padding(18.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            content()
-        }
+        Text(
+            title,
+            color = AirSub,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        content()
     }
 }
 
@@ -441,7 +485,7 @@ private fun SettingSwitchRow(title: String, subtitle: String, checked: Boolean, 
             Text(title, color = Ink, fontSize = 13.sp)
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
-        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Ink))
+        Switch(checked = checked, onCheckedChange = onChange, colors = airSwitchColors())
     }
 }
 

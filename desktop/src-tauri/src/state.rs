@@ -238,19 +238,26 @@ pub fn on_local_clipboard_changed(app: AppHandle) {
                         preview: None,
                         path: None,
                         source: "local".into(),
+                        width: 0,
+                        height: 0,
                         raw: None,
                     },
-                    ClipContent::Image { png, .. } => FeedItem {
-                        id: feed::new_id(),
-                        ts: feed::now_ms(),
-                        kind: "clipboard".into(),
-                        title: "图片 · 本机".into(),
-                        text: None,
-                        preview: feed::preview_data_url(&png),
-                        path: None,
-                        source: "local".into(),
-                        raw: Some(png),
-                    },
+                    ClipContent::Image { png, .. } => {
+                        let dims = feed::image_dims(&png);
+                        FeedItem {
+                            id: feed::new_id(),
+                            ts: feed::now_ms(),
+                            kind: "clipboard".into(),
+                            title: "图片 · 本机".into(),
+                            text: None,
+                            preview: feed::preview_data_url(&png),
+                            path: None,
+                            source: "local".into(),
+                            width: dims.map(|value| value.0).unwrap_or(0),
+                            height: dims.map(|value| value.1).unwrap_or(0),
+                            raw: Some(png),
+                        }
+                    }
                 };
                 feed::push(&app, item);
             }
@@ -286,6 +293,8 @@ impl CoreCallbacks for DesktopCallbacks {
                 preview: None,
                 path: None,
                 source: "peer".into(),
+                width: 0,
+                height: 0,
                 raw: None,
             },
         );
@@ -312,6 +321,8 @@ impl CoreCallbacks for DesktopCallbacks {
                 preview: None,
                 path: None,
                 source: "peer".into(),
+                width: 0,
+                height: 0,
                 raw: None,
             },
         );
@@ -328,6 +339,7 @@ impl CoreCallbacks for DesktopCallbacks {
         saved_path: Option<String>,
     ) {
         let state = self.app.state::<AppState>();
+        let dims = feed::image_dims(&bytes);
         let mut item = FeedItem {
             id: feed::new_id(),
             ts: feed::now_ms(),
@@ -337,6 +349,8 @@ impl CoreCallbacks for DesktopCallbacks {
             preview: feed::preview_data_url(&bytes),
             path: saved_path.clone(),
             source: "peer".into(),
+            width: dims.map(|value| value.0).unwrap_or(0),
+            height: dims.map(|value| value.1).unwrap_or(0),
             raw: Some(bytes.clone()),
         };
         match target {
@@ -393,6 +407,8 @@ impl CoreCallbacks for DesktopCallbacks {
                     preview: None,
                     path: None,
                     source: "peer".into(),
+                    width: 0,
+                    height: 0,
                     raw: None,
                 },
             );

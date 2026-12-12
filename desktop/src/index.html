@@ -8,81 +8,102 @@
   </head>
   <body>
     <div id="app" class="app">
-      <header class="topbar">
-        <button id="state-button" class="state-button" type="button">
-          <span id="state-dot" class="dot dot-unpaired"></span>
-          <span id="device-name" class="device-name">未配对</span>
-          <span id="pair-cta" class="pair-cta">配对</span>
-          <span id="channel-tag" class="channel-tag hidden"></span>
-        </button>
-        <button id="settings-toggle" class="icon-button" type="button" title="设置" aria-label="设置">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
-            />
-            <path
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.7 7.7 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5a7.7 7.7 0 0 0-2.6 1.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.7 7.7 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.7 7.7 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z"
-            />
-          </svg>
-        </button>
-      </header>
-
-      <section id="file-card" class="card file-card">
-        <button id="file-head" class="file-head" type="button">
-          <span class="file-head-title">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"
-              />
-            </svg>
-            文件浏览与传输
-          </span>
-          <span id="file-summary" class="file-summary">点击展开 · 也可拖入文件发送</span>
-          <span id="file-chevron" class="chevron">›</span>
-        </button>
-        <div id="file-body" class="file-body hidden">
-          <div class="file-toolbar">
-            <button id="file-back" class="tool-button" type="button" title="返回上级">←</button>
-            <div id="breadcrumb" class="breadcrumb"></div>
-            <div class="toolbar-spacer"></div>
-            <button id="file-refresh" class="tool-button" type="button" title="刷新">↻</button>
-            <button id="file-view-toggle" class="tool-button" type="button" title="切换视图">▦</button>
-            <button id="file-upload" class="tool-button primary" type="button" title="上传文件">上传</button>
-          </div>
-          <div id="file-list" class="file-list"></div>
-        </div>
-      </section>
-
-      <section class="feed">
-        <div class="feed-head">
-          <div class="chips" id="feed-chips">
-            <button class="chip active" data-filter="all" type="button">全部</button>
-            <button class="chip" data-filter="clipboard" type="button">剪贴板</button>
-            <button class="chip" data-filter="notification" type="button">通知</button>
-          </div>
-          <button id="send-clipboard" class="text-button" type="button" title="发送本机剪贴板到手机">
-            发送剪贴板
+      <header class="topbar" data-tauri-drag-region>
+        <div class="topbar-left">
+          <button id="state-button" class="island status-island" type="button">
+            <span id="state-dot" class="dot dot-unpaired"></span>
+            <span id="device-name" class="device-name">未配对</span>
+            <span id="channel-tag" class="channel-tag hidden"></span>
+            <span id="pair-cta" class="pair-cta">配对</span>
           </button>
         </div>
-        <div id="feed-list" class="feed-list">
-          <div class="empty">暂无同步记录</div>
+        <div class="topbar-right" data-tauri-drag-region>
+          <div class="island window-island">
+            <button id="settings-toggle" class="island-icon" type="button" title="设置" aria-label="设置">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" />
+                <path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.7 7.7 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5a7.7 7.7 0 0 0-2.6 1.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.7 7.7 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.7 7.7 0 0 0 2.6-1.5l2.4 1 2-3.4-2-1.6Z" />
+              </svg>
+            </button>
+            <span class="island-divider" aria-hidden="true"></span>
+            <button id="window-min" class="island-icon" type="button" title="最小化" aria-label="最小化">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 12h12" /></svg>
+            </button>
+            <button id="window-close" class="island-icon close" type="button" title="隐藏到托盘" aria-label="隐藏到托盘">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+            </button>
+          </div>
         </div>
-      </section>
+      </header>
+
+      <main class="content">
+        <section id="file-card" class="hero-card">
+          <div class="hero-top">
+            <button id="file-head" class="file-head" type="button">
+              <span class="hero-badge">
+                <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                  <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z" />
+                </svg>
+              </span>
+              <span class="hero-copy">
+                <span class="hero-title">文件浏览与传输</span>
+                <span id="file-summary" class="hero-sub">点击展开 · 也可拖入文件发送</span>
+              </span>
+              <span id="file-chevron" class="hero-chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20"><path d="m9 6 6 6-6 6" /></svg>
+              </span>
+            </button>
+            <button id="file-upload" class="hero-upload" type="button" title="上传文件">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+              </svg>
+            </button>
+          </div>
+          <div id="file-body" class="file-body hidden">
+            <div class="file-toolbar">
+              <button id="file-back" class="tool-button" type="button" title="返回上级" aria-label="返回上级">
+                <svg viewBox="0 0 24 24" width="18" height="18"><path d="m15 18-6-6 6-6" /></svg>
+              </button>
+              <div id="breadcrumb" class="breadcrumb"></div>
+              <div class="toolbar-spacer"></div>
+              <button id="file-refresh" class="tool-button" type="button" title="刷新" aria-label="刷新">
+                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
+              </button>
+              <button id="file-view-toggle" class="tool-button" type="button" title="切换视图" aria-label="切换视图">
+                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
+              </button>
+              <button id="file-upload-inline" class="tool-button primary" type="button" title="上传文件">上传</button>
+            </div>
+            <div id="file-list" class="file-list"></div>
+          </div>
+        </section>
+
+        <section class="feed">
+          <div class="feed-head">
+            <div class="chips" id="feed-chips">
+              <button class="chip active" data-filter="all" type="button">全部</button>
+              <button class="chip" data-filter="clipboard" type="button">剪贴板</button>
+              <button class="chip" data-filter="notification" type="button">通知</button>
+            </div>
+            <div class="feed-actions">
+              <button id="send-clipboard" class="soft-button" type="button" title="发送本机剪贴板到手机">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                  <path d="M8 8h8v12H8zM9 8V6a3 3 0 0 1 6 0v2" />
+                </svg>
+                发送剪贴板
+              </button>
+              <button id="clear-feed" class="soft-button subtle" type="button" title="清空动态">清空</button>
+            </div>
+          </div>
+          <div id="feed-list" class="feed-list">
+            <div class="feed-empty">
+              <div class="empty-stack" aria-hidden="true"><span></span><span></span></div>
+              <div class="empty-title">暂无同步记录</div>
+              <div class="empty-sub">手机与电脑的剪贴板、通知和文件会出现在这里</div>
+            </div>
+          </div>
+        </section>
+      </main>
 
       <footer id="transfer-bar" class="transfer-bar hidden">
         <div id="transfer-list" class="transfer-list"></div>
@@ -91,12 +112,18 @@
 
     <div id="settings-view" class="overlay hidden">
       <div class="overlay-head">
-        <button id="settings-back" class="icon-button" type="button" aria-label="返回">←</button>
+        <button id="settings-back" class="round-icon" type="button" aria-label="返回">
+          <svg viewBox="0 0 24 24" width="19" height="19"><path d="m15 18-6-6 6-6" /></svg>
+        </button>
         <h2>设置</h2>
+        <span class="overlay-spacer"></span>
       </div>
       <div class="overlay-body">
         <section class="group">
-          <h3>电源与休眠</h3>
+          <div class="group-head">
+            <h3>电源与休眠</h3>
+            <span class="group-badge">互斥</span>
+          </div>
           <div class="row">
             <div class="row-text">
               <span class="row-title">传输防止休眠</span>
@@ -125,7 +152,7 @@
         </section>
 
         <section class="group">
-          <h3>同步与系统</h3>
+          <div class="group-head"><h3>同步与系统</h3></div>
           <div class="row">
             <span class="row-title">自动同步剪贴板</span>
             <label class="switch">
@@ -161,7 +188,7 @@
         </section>
 
         <section class="group">
-          <h3>文件与设备</h3>
+          <div class="group-head"><h3>文件与设备</h3></div>
           <div class="row column">
             <span class="row-title">接收文件保存目录</span>
             <div class="row-inline">
@@ -199,15 +226,22 @@
     </div>
 
     <div id="qr-modal" class="modal hidden">
-      <div class="modal-card">
-        <h3>扫码配对</h3>
+      <div class="modal-card qr-card">
+        <div class="modal-head">
+          <h3>扫码配对</h3>
+          <button id="qr-close" class="round-icon" type="button" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="m7 7 10 10M17 7 7 17" /></svg>
+          </button>
+        </div>
         <p class="modal-hint">在 AirLoom Android 上扫描此二维码<br />配对码一次有效</p>
         <img id="qr-image" class="qr-image" alt="配对二维码" />
         <div id="qr-code" class="qr-code">------</div>
         <div id="qr-device" class="qr-device"></div>
         <div class="modal-actions">
-          <button id="qr-refresh" class="small-button" type="button">刷新配对码</button>
-          <button id="qr-close" class="primary-button" type="button">关闭</button>
+          <button id="qr-refresh" class="small-button" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
+            刷新配对码
+          </button>
         </div>
       </div>
     </div>

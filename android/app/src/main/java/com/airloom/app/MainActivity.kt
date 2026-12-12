@@ -30,8 +30,8 @@ class MainActivity : ComponentActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = true
         controller.isAppearanceLightNavigationBars = true
-        window.statusBarColor = 0xFFF7F8FA.toInt()
-        window.navigationBarColor = 0xFFFFFFFF.toInt()
+        window.statusBarColor = 0xFFECEFF4.toInt()
+        window.navigationBarColor = 0xFFECEFF4.toInt()
 
         requestPermissions()
         ShortcutHelper.publish(this)

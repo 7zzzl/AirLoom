@@ -26,8 +26,25 @@ pub struct FeedItem {
     pub path: Option<String>,
     /// "peer" (received from phone) or "local".
     pub source: String,
+    /// Original pixel size for image cards (0 when unknown).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub width: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub height: u32,
     #[serde(skip)]
     pub raw: Option<Vec<u8>>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Reads only the header to learn an image's original pixel size.
+pub fn image_dims(bytes: &[u8]) -> Option<(u32, u32)> {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.into_dimensions().ok()
 }
 
 pub fn now_ms() -> u64 {

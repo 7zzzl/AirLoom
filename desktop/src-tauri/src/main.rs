@@ -75,6 +75,7 @@ fn main() {
             commands::send_local_clipboard,
             commands::export_logs,
             commands::reveal_path,
+            commands::open_url,
             commands::quit_app,
         ])
         .setup(move |app| {

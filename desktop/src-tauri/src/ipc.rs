@@ -125,6 +125,7 @@ async fn send_image(app: &AppHandle, path: &str) -> bool {
         .await
     {
         Ok(()) => {
+            let dims = feed::image_dims(&bytes);
             feed::push(
                 app,
                 FeedItem {
@@ -136,6 +137,8 @@ async fn send_image(app: &AppHandle, path: &str) -> bool {
                     preview: feed::preview_data_url(&bytes),
                     path: Some(path.to_string()),
                     source: "local".into(),
+                    width: dims.map(|value| value.0).unwrap_or(0),
+                    height: dims.map(|value| value.1).unwrap_or(0),
                     raw: Some(bytes),
                 },
             );

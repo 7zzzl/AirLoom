@@ -14,6 +14,8 @@ data class FeedItem(
     val text: String? = null,
     val path: String? = null,
     val source: String = "desktop", // phone | desktop
+    /** Optional `data:image/...;base64,...` preview used by the image card. */
+    val preview: String? = null,
 )
 
 /** Durable, bounded activity feed (kept small; the log ring buffer is separate). */
@@ -34,6 +36,14 @@ class FeedStore private constructor(context: Context) {
 
     fun clear() = synchronized(lock) { prefs.edit().remove(KEY).apply() }
 
+    /** Drops a single entry (UI-only delete) and persists the result. */
+    fun remove(id: String) {
+        synchronized(lock) {
+            val items = read().filterNot { it.id == id }
+            write(items)
+        }
+    }
+
     private fun read(): MutableList<FeedItem> {
         val raw = prefs.getString(KEY, null) ?: return mutableListOf()
         return runCatching {
@@ -48,6 +58,7 @@ class FeedStore private constructor(context: Context) {
                     text = o.optString("text").takeIf { it.isNotEmpty() },
                     path = o.optString("path").takeIf { it.isNotEmpty() },
                     source = o.optString("source", "desktop"),
+                    preview = o.optString("preview").takeIf { it.isNotEmpty() },
                 )
             }
         }.getOrDefault(mutableListOf())
@@ -64,6 +75,7 @@ class FeedStore private constructor(context: Context) {
                     put("title", item.title)
                     item.text?.let { put("text", it) }
                     item.path?.let { put("path", it) }
+                    item.preview?.let { put("preview", it) }
                     put("source", item.source)
                 },
             )

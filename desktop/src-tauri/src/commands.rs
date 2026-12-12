@@ -340,6 +340,7 @@ pub async fn copy_remote_image(
     }
     .hash();
     state.remember_applied(hash);
+    let dims = feed::image_dims(&png);
     feed::push(
         &app,
         FeedItem {
@@ -351,6 +352,8 @@ pub async fn copy_remote_image(
             preview: feed::preview_data_url(&png),
             path: Some(saved.clone()),
             source: "peer".into(),
+            width: dims.map(|value| value.0).unwrap_or(0),
+            height: dims.map(|value| value.1).unwrap_or(0),
             raw: Some(png),
         },
     );
@@ -648,6 +651,31 @@ pub fn reveal_path(path: String) {
     let _ = std::process::Command::new("explorer")
         .arg(format!("/select,{path}"))
         .spawn();
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("链接包含无效字符".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("当前平台不支持".to_string())
+    }
 }
 
 #[tauri::command]

@@ -1,11 +1,15 @@
 package com.airloom.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -15,8 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.airloom.app.sync.CoreHolder
+import com.airloom.app.ui.theme.AirCanvas
+import com.airloom.app.ui.theme.AirCard
+import com.airloom.app.ui.theme.AirInk
+import com.airloom.app.ui.theme.airCard
 import kotlinx.coroutines.launch
 
 /** Single-column shell: home feed or the settings page, never a tab bar or drawer. */
@@ -26,7 +37,6 @@ fun AirLoomRoot() {
     val snackbar = remember { SnackbarHostState() }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPairing by rememberSaveable { mutableStateOf(false) }
-    var pairingRefresh by remember { mutableStateOf(0) }
 
     val status by CoreHolder.status.collectAsState()
     val feed by CoreHolder.feed.collectAsState()
@@ -41,17 +51,38 @@ fun AirLoomRoot() {
         error?.let { snackbar.showSnackbar(it) }
     }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-        Surface(
-            modifier = Modifier
+    Scaffold(
+        containerColor = AirCanvas,
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .airCard(shape = RoundedCornerShape(14.dp), elevation = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            data.visuals.message,
+                            color = AirInk,
+                            fontSize = 13.sp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Box(
+            Modifier
                 .fillMaxSize()
-                .then(Modifier),
-            color = MaterialTheme.colorScheme.background,
+                .padding(padding),
         ) {
             if (showSettings) {
                 SettingsScreen(
                     status = status,
-                    contentPadding = padding,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     onBack = { showSettings = false },
                     onToast = { message -> scope.launch { snackbar.showSnackbar(message) } },
                 )
@@ -60,11 +91,10 @@ fun AirLoomRoot() {
                     status = status,
                     feed = feed,
                     transfers = transfers,
-                    contentPadding = padding,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     onOpenSettings = { showSettings = true },
                     onPair = {
                         showPairing = true
-                        pairingRefresh++
                         scope.launch { runCatching { CoreHolder.refreshPairing() } }
                     },
                     onReconnect = { scope.launch { runCatching { CoreHolder.reconnect() } } },

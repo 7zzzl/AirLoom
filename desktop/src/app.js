@@ -15,6 +15,7 @@ const state = {
   status: null,
   settings: null,
   feed: [],
+  dismissed: new Set(),
   filter: "all",
   transfers: new Map(),
   file: {
@@ -30,6 +31,27 @@ const state = {
   settingsDraft: null,
   thumbCache: new Map(),
   dragHighlight: false,
+};
+
+/* Thin-line icon set (Lucide-style, 1.75px stroke). No emoji anywhere. */
+const svg = (body, size = 18) =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${body}</svg>`;
+const ICON = {
+  folder: svg('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/>'),
+  image: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 4.6-4.4 3.4 3.2 2.6-2.4 4.4 4.2"/>'),
+  archive: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17M12 9v6"/><path d="m9.8 12.2 2.2 2.2 2.2-2.2"/>'),
+  video: svg('<rect x="3.5" y="5.5" width="13" height="13" rx="2.5"/><path d="m16.5 10 4-2.2v8.4l-4-2.2"/>'),
+  audio: svg('<path d="M9 18V6l9-2v12"/><circle cx="6.8" cy="18" r="2.4"/><circle cx="15.8" cy="16" r="2.4"/>'),
+  pdf: svg('<path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8h4M8.5 15.5h7M8.5 12.5h4"/>'),
+  doc: svg('<path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8h4M8.5 12.5h7M8.5 15.5h7"/>'),
+  file: svg('<path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5V8h4"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>', 15),
+  check: svg('<path d="m5 12.5 4.2 4.2L19 6.5"/>', 15),
+  x: svg('<path d="m7 7 10 10M17 7 7 17"/>', 15),
+  reveal: svg('<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>', 15),
+  grid: svg('<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>', 17),
+  list: svg('<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', 17),
+  external: svg('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>', 13),
 };
 
 /* ------------------------------- helpers ------------------------------- */
@@ -94,6 +116,7 @@ function renderHeader() {
   dot.className = "dot dot-unpaired";
   name.className = "device-name";
   name.textContent = "未配对";
+  button.classList.remove("standby", "online");
   cta.classList.remove("hidden");
   tag.classList.add("hidden");
   button.title = "点击扫码配对";
@@ -107,6 +130,7 @@ function renderHeader() {
     dot.className = "dot dot-online";
     name.className = "device-name";
     name.textContent = peer.device_name || trusted[0]?.device_name || "已配对设备";
+    button.classList.add("online");
     cta.classList.add("hidden");
     tag.textContent = peer.channel_label || "";
     tag.classList.toggle("hidden", !peer.channel_label);
@@ -116,7 +140,8 @@ function renderHeader() {
 
   if (trusted.length > 0) {
     dot.className = "dot dot-standby";
-    name.className = "device-name standby";
+    name.className = "device-name";
+    button.classList.add("standby");
     name.textContent = trusted[0]?.device_name || "已配对设备";
     cta.classList.add("hidden");
     tag.classList.add("hidden");
@@ -160,7 +185,9 @@ function fillQr(data) {
   $("qr-image").src = data.qr;
   const code = String(data.code || "");
   $("qr-code").textContent = code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code || "------";
-  $("qr-device").textContent = `${data.device_name || ""} · ${data.node_id || ""}`;
+  const deviceLine = [data.device_name, data.node_id].filter(Boolean).join(" · ");
+  $("qr-device").textContent = deviceLine;
+  $("qr-device").classList.toggle("hidden", !deviceLine);
 }
 
 async function refreshQr() {
@@ -253,15 +280,15 @@ function renderBreadcrumb() {
 }
 
 function fileIcon(entry) {
-  if (entry.isDir) return "📁";
-  if (entry.isImage) return "🖼";
+  if (entry.isDir) return ICON.folder;
+  if (entry.isImage) return ICON.image;
   const name = entry.name.toLowerCase();
-  if (/\.(zip|rar|7z|tar|gz)$/.test(name)) return "🗜";
-  if (/\.(mp4|mov|mkv|avi|webm)$/.test(name)) return "🎬";
-  if (/\.(mp3|wav|flac|aac|m4a)$/.test(name)) return "🎵";
-  if (/\.(pdf)$/.test(name)) return "📕";
-  if (/\.(docx?|txt|md)$/.test(name)) return "📄";
-  return "📄";
+  if (/\.(zip|rar|7z|tar|gz|bz2|xz)$/.test(name)) return ICON.archive;
+  if (/\.(mp4|mov|mkv|avi|webm)$/.test(name)) return ICON.video;
+  if (/\.(mp3|wav|flac|aac|m4a|ogg)$/.test(name)) return ICON.audio;
+  if (/\.pdf$/.test(name)) return ICON.pdf;
+  if (/\.(docx?|txt|md|rtf)$/.test(name)) return ICON.doc;
+  return ICON.file;
 }
 
 function renderFileList() {
@@ -428,55 +455,179 @@ async function uploadDialog() {
 
 /* ------------------------------- feed -------------------------------- */
 
-function feedIcon(kind) {
-  if (kind === "notification") return "🔔";
-  if (kind === "file") return "📦";
-  return "📋";
+function domainOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function detectCode(text) {
+  const trimmed = String(text || "").trim();
+  const pure = trimmed.match(/^(\d{4,6})$/);
+  if (pure) return pure[1];
+  if (!/验证码|校验码|动态码|安全码|verification code/i.test(trimmed)) return "";
+  const found = trimmed.match(/(?<!\d)(\d{4,6})(?!\d)/);
+  return found ? found[1] : "";
+}
+
+function appInfo(item) {
+  const raw = String(item.title || "通知");
+  const parts = raw.split(" · ");
+  const pkg = parts.length > 1 && parts[parts.length - 1].includes(".") ? parts.pop() : "";
+  const name = parts.join(" · ") || "通知";
+  const key = `${name} ${pkg}`.toLowerCase();
+  if (/微信|wechat|com\.tencent\.mm/.test(key)) return { name, glyph: "微", tone: "green" };
+  if (/短信|信息|sms|messaging/.test(key)) return { name, glyph: "信", tone: "blue" };
+  if (/美团|饿了么|外卖|meituan|eleme/.test(key)) return { name, glyph: "餐", tone: "yellow" };
+  const glyph = /[\u4e00-\u9fa5]/.test(name) ? name[0] : "通";
+  return { name, glyph, tone: "gray" };
+}
+
+function feedMeta(item) {
+  return `<div class="feed-meta"><span class="feed-source">${item.source === "peer" ? "手机" : "本机"}</span><span>${formatTime(item.ts)}</span></div>`;
+}
+
+function floatActions(item, extra = "") {
+  return `<div class="feed-actions-float">
+    <button class="float-icon" data-act="copy" data-id="${esc(item.id)}" title="复制">${ICON.copy}</button>
+    ${extra}
+    <button class="float-icon danger" data-act="dismiss" data-id="${esc(item.id)}" title="移除">${ICON.x}</button>
+  </div>`;
+}
+
+async function copyFeed(id, button) {
+  try {
+    await call("copy_feed", { id });
+    if (button) {
+      const previous = button.innerHTML;
+      button.classList.add("copied");
+      button.innerHTML = ICON.check;
+      setTimeout(() => {
+        button.classList.remove("copied");
+        button.innerHTML = previous;
+      }, 1400);
+    }
+    notify("success", "已复制");
+  } catch {
+    /* toast already shown */
+  }
 }
 
 function renderFeed() {
   const container = $("feed-list");
-  const items = state.feed.filter((item) => state.filter === "all" || item.kind === state.filter);
+  const items = state.feed.filter(
+    (item) => !state.dismissed.has(item.id) && (state.filter === "all" || item.kind === state.filter),
+  );
   if (!items.length) {
-    container.innerHTML = `<div class="feed-empty">暂无同步记录</div>`;
+    container.innerHTML = `<div class="feed-empty">
+      <div class="empty-stack"><span></span><span></span></div>
+      <div class="empty-title">还没有同步内容</div>
+      <div class="empty-sub">复制文字、收发图片，或让手机通知流进来<br/>内容会一张张悬浮在这里</div>
+    </div>`;
     return;
   }
+
   container.innerHTML = items
     .map((item) => {
-      const preview = item.preview
-        ? `<img class="feed-preview" alt="预览" src="${item.preview}" />`
-        : "";
-      const body = item.text
-        ? `<div class="feed-body">${esc(item.text)}</div>`
-        : item.path
-          ? `<div class="feed-file-path">${esc(item.path)}</div>`
-          : "";
-      const title = item.title || (item.kind === "notification" ? "通知" : "剪贴板");
-      return `
-      <button class="feed-item" data-id="${esc(item.id)}" type="button">
-        <div class="feed-icon ${esc(item.kind)}">${feedIcon(item.kind)}</div>
-        <div class="feed-main">
-          <div class="feed-title">
-            <span>${esc(title)}</span>
-            <span class="feed-source">${item.source === "peer" ? "手机" : "本机"}</span>
-            <span class="feed-time">${formatTime(item.ts)}</span>
+      const isFile = item.kind === "file";
+      const isImage = !isFile && Boolean(item.preview);
+      const text = String(item.text || "");
+      const isNotification = item.kind === "notification";
+
+      if (isImage) {
+        const dims = item.width && item.height ? `${item.width} × ${item.height}` : "";
+        return `<article class="feed-card feed-image" data-id="${esc(item.id)}">
+          ${floatActions(item)}
+          ${feedMeta(item)}
+          <img class="feed-img" alt="图片" src="${item.preview}" data-id="${esc(item.id)}" />
+          <div class="image-meta">
+            ${dims ? `<span class="image-res">${dims}</span>` : ""}
+            <span class="image-res">图片</span>
           </div>
-          ${body}
-          ${preview}
-        </div>
-      </button>`;
+          <button class="image-copy" data-act="copy" data-id="${esc(item.id)}">${ICON.copy}<span>复制原图</span></button>
+        </article>`;
+      }
+
+      if (isNotification) {
+        const app = appInfo(item);
+        return `<article class="feed-card notification-card" data-id="${esc(item.id)}">
+          ${floatActions(item)}
+          <div class="app-badge ${app.tone}">${esc(app.glyph)}</div>
+          <div class="notification-main">
+            ${feedMeta(item)}
+            <div class="feed-title">${esc(app.name)}</div>
+            <div class="feed-text short">${esc(text)}</div>
+          </div>
+        </article>`;
+      }
+
+      if (isFile) {
+        return `<article class="feed-card file-card" data-id="${esc(item.id)}">
+          ${floatActions(item, `<button class="float-icon" data-act="reveal" data-id="${esc(item.id)}" title="在资源管理器中显示">${ICON.reveal}</button>`)}
+          ${feedMeta(item)}
+          <div class="feed-title">${esc(item.title || "文件")}</div>
+          <div class="feed-text">${esc(item.path || "")}</div>
+        </article>`;
+      }
+
+      const code = detectCode(text);
+      if (code) {
+        return `<article class="feed-card" data-id="${esc(item.id)}">
+          ${floatActions(item)}
+          ${feedMeta(item)}
+          <div class="feed-title">${esc(item.title || "剪贴板")}</div>
+          <button class="code-pill" data-act="copy" data-id="${esc(item.id)}" title="点击复制验证码">${esc(code)}</button>
+        </article>`;
+      }
+
+      const link = text.trim().match(/^https?:\/\/[^\s]+$/i) ? text.trim() : "";
+      if (link) {
+        return `<article class="feed-card" data-id="${esc(item.id)}">
+          ${floatActions(item, `<button class="float-icon" data-act="open" data-id="${esc(item.id)}" title="打开链接">${ICON.external}</button>`)}
+          ${feedMeta(item)}
+          <div class="feed-title">${esc(item.title || "链接")}</div>
+          <div class="link-card-row">
+            <span class="domain-badge">${esc(domainOf(link) || "链接")}</span>
+            <span class="link-url">${esc(link)}</span>
+            <button class="link-open" data-act="open" data-id="${esc(item.id)}">打开${ICON.external}</button>
+          </div>
+        </article>`;
+      }
+
+      return `<article class="feed-card" data-id="${esc(item.id)}">
+        ${floatActions(item)}
+        ${feedMeta(item)}
+        <div class="feed-title">${esc(item.title || "剪贴板")}</div>
+        <div class="feed-text">${esc(text)}</div>
+      </article>`;
     })
     .join("");
-  container.querySelectorAll(".feed-item").forEach((element) => {
-    element.addEventListener("click", () => {
-      const item = state.feed.find((entry) => entry.id === element.dataset.id);
-      if (item && item.path && !item.text && !item.preview) {
+
+  container.querySelectorAll(".feed-card").forEach((card) => {
+    const id = card.dataset.id;
+    const item = state.feed.find((entry) => entry.id === id);
+    if (!item) return;
+    card.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-act]");
+      if (action) {
+        event.stopPropagation();
+        const act = action.dataset.act;
+        if (act === "copy") copyFeed(id, action.classList.contains("float-icon") ? action : null);
+        if (act === "reveal" && item.path) call("reveal_path", { path: item.path }).catch(() => {});
+        if (act === "open" && item.text) call("open_url", { url: item.text.trim() }).catch(() => {});
+        if (act === "dismiss") {
+          state.dismissed.add(id);
+          renderFeed();
+        }
+        return;
+      }
+      if (item.kind === "file" && item.path) {
         call("reveal_path", { path: item.path }).catch(() => {});
         return;
       }
-      call("copy_feed", { id: element.dataset.id })
-        .then(() => notify("success", "已重新复制"))
-        .catch(() => {});
+      copyFeed(id, null);
     });
   });
 }
@@ -708,16 +859,39 @@ function bindUi() {
   $("settings-toggle").addEventListener("click", openSettings);
   $("settings-back").addEventListener("click", closeSettings);
 
+  const currentWindow = () => window.__TAURI__?.window?.getCurrentWindow?.();
+  $("window-min").addEventListener("click", () => currentWindow()?.minimize().catch(() => {}));
+  $("window-close").addEventListener("click", () => currentWindow()?.hide().catch(() => {}));
+
   $("file-head").addEventListener("click", () => setFileExpanded(!state.file.expanded));
   $("file-back").addEventListener("click", () => loadDir(parentRel(state.file.rel)));
   $("file-refresh").addEventListener("click", () => loadDir(state.file.rel));
-  $("file-upload").addEventListener("click", uploadDialog);
+  $("file-upload").addEventListener("click", (event) => {
+    event.stopPropagation();
+    uploadDialog();
+  });
+  $("file-upload-inline").addEventListener("click", uploadDialog);
+  $("file-view-toggle").innerHTML = state.file.view === "list" ? ICON.grid : ICON.list;
   $("file-view-toggle").addEventListener("click", () => {
     state.file.view = state.file.view === "list" ? "grid" : "list";
     $("file-view-toggle").classList.toggle("active", state.file.view === "grid");
-    $("file-view-toggle").textContent = state.file.view === "list" ? "▦" : "☰";
+    $("file-view-toggle").innerHTML = state.file.view === "list" ? ICON.grid : ICON.list;
     renderFileList();
     if (state.file.expanded && !state.file.entries.length) loadDir(state.file.rel);
+  });
+
+  $("clear-feed").addEventListener("click", async () => {
+    if (!state.feed.length) return;
+    const ok = await confirmDialog("清空动态", "将清空本机上的同步记录，不会删除手机中的内容。");
+    if (!ok) return;
+    try {
+      await call("clear_feed");
+      state.dismissed.clear();
+      state.feed = [];
+      renderFeed();
+    } catch {
+      /* handled */
+    }
   });
 
   $("feed-chips").addEventListener("click", (event) => {
