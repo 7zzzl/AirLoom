@@ -76,16 +76,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == ShizukuBridge.PERMISSION_REQUEST_CODE && grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        ) {
-            ShizukuBridge.newProcess(arrayOf("appops", "set", packageName, "READ_CLIPBOARD", "allow"))
-        }
-    }
-
-    companion object {
-        private const val SHIZUKU_REQUEST_CODE = 4101
-    }
 }
