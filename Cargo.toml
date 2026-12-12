@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["core"]
+# desktop/ is scaffolded but joins the Cargo workspace once the Tauri shell is wired
+# (phase 2). Excluding it keeps `cargo test` at the root focused on the shared core.
+exclude = ["desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

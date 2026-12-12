@@ -1,0 +1,518 @@
+//! UniFFI surface for the Android (Kotlin) host.
+//!
+//! The Kotlin layer gets an `AirLoomClient` object, a foreign-implemented
+//! `AirLoomCallbacks` interface, async methods (generated as `suspend fun`), and
+//! a single rich error enum. Everything is a thin conversion on top of
+//! [`crate::node::AirLoomCore`]; the core stays UI-agnostic.
+
+use std::sync::Arc;
+
+use crate::error::CoreError;
+use crate::node::{
+    AirLoomCore, CoreCallbacks, CoreConfig, PeerSnapshot, RelaySetting, StatusSnapshot,
+    TransferDirection, TransferState, TransferUpdate,
+};
+use crate::pairing::{PairingPayload, TrustedPeer, DEFAULT_CODE_TTL};
+use crate::protocol::{now_ms, FileEntry, ImageTarget, NotificationMsg, TransferAction};
+use crate::transport::ChannelKind;
+
+/// Errors crossing the FFI boundary (rich errors in Kotlin: `FfiException`).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    #[error("{message}")]
+    Core { message: String },
+}
+
+impl From<CoreError> for FfiError {
+    fn from(err: CoreError) -> Self {
+        FfiError::Core {
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<std::io::Error> for FfiError {
+    fn from(err: std::io::Error) -> Self {
+        FfiError::Core {
+            message: format!("i/o: {err}"),
+        }
+    }
+}
+
+/// A whitelisted directory exposed to the peer.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiRoot {
+    pub id: String,
+    pub path: String,
+}
+
+/// Construction parameters for [`AirLoomClient`].
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiConfig {
+    /// Where identity keys, trust list and the diagnostic ring buffer live.
+    pub data_dir: String,
+    /// Friendly name shown on the peer's top bar.
+    pub device_name: String,
+    /// Directories the peer may browse (id + absolute path).
+    pub roots: Vec<FfiRoot>,
+    /// Optional custom iroh relay URLs. `None` uses the public default relay.
+    pub relay_urls: Option<Vec<String>>,
+    /// Where received files are written; defaults to `<data_dir>/received`.
+    pub output_dir: Option<String>,
+}
+
+impl FfiConfig {
+    fn into_core(self) -> Result<CoreConfig, FfiError> {
+        let mut config = CoreConfig::new(self.data_dir, self.device_name);
+        let roots: Vec<(String, std::path::PathBuf)> = self
+            .roots
+            .into_iter()
+            .map(|root| (root.id, std::path::PathBuf::from(root.path)))
+            .collect();
+        if !roots.is_empty() {
+            config = config.with_roots(roots);
+        }
+        if let Some(urls) = self.relay_urls {
+            config = config.with_relay(RelaySetting::Custom(urls));
+        }
+        if let Some(dir) = self.output_dir {
+            config = config.with_output_dir(dir);
+        }
+        Ok(config)
+    }
+}
+
+/// One entry of a remote directory listing.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: u64,
+    pub is_image: bool,
+}
+
+impl From<FileEntry> for FfiEntry {
+    fn from(entry: FileEntry) -> Self {
+        FfiEntry {
+            name: entry.name,
+            is_dir: entry.is_dir,
+            size: entry.size,
+            modified_ms: entry.modified_ms,
+            is_image: entry.is_image,
+        }
+    }
+}
+
+/// UI-facing peer state: paired/online/standby plus the channel label.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiPeer {
+    pub node_id: String,
+    pub device_name: String,
+    pub online: bool,
+    pub channel: String,
+    pub channel_label: String,
+    pub short_id: String,
+}
+
+fn channel_str(channel: ChannelKind) -> String {
+    match channel {
+        ChannelKind::Lan => "lan",
+        ChannelKind::RemoteP2p => "remote_p2p",
+        ChannelKind::Relay => "relay",
+        ChannelKind::Standby => "standby",
+    }
+    .to_string()
+}
+
+fn short_node_id(node_id: &str) -> String {
+    node_id.chars().take(8).collect()
+}
+
+impl From<PeerSnapshot> for FfiPeer {
+    fn from(peer: PeerSnapshot) -> Self {
+        FfiPeer {
+            short_id: short_node_id(&peer.node_id),
+            channel: channel_str(peer.channel),
+            node_id: peer.node_id,
+            device_name: peer.device_name,
+            online: peer.online,
+            channel_label: peer.channel_label,
+        }
+    }
+}
+
+/// Whole-node status for the settings screen and top bar.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiStatus {
+    pub local_id: String,
+    pub device_name: String,
+    pub channel: String,
+    pub channel_label: String,
+    pub peer: Option<FfiPeer>,
+    pub trusted_peers: u32,
+    pub relay_configured: bool,
+    pub output_dir: String,
+}
+
+impl From<StatusSnapshot> for FfiStatus {
+    fn from(status: StatusSnapshot) -> Self {
+        FfiStatus {
+            channel: channel_str(status.channel),
+            channel_label: status.channel_label,
+            peer: status.peer.map(FfiPeer::from),
+            trusted_peers: status.trusted_peers as u32,
+            local_id: status.local_id,
+            device_name: status.device_name,
+            relay_configured: status.relay_configured,
+            output_dir: status.output_dir,
+        }
+    }
+}
+
+/// A trusted peer row in settings.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiTrustedPeer {
+    pub node_id: String,
+    pub device_name: String,
+    pub paired_ms: u64,
+    pub short_id: String,
+}
+
+impl From<TrustedPeer> for FfiTrustedPeer {
+    fn from(peer: TrustedPeer) -> Self {
+        FfiTrustedPeer {
+            short_id: short_node_id(&peer.node_id),
+            node_id: peer.node_id,
+            device_name: peer.device_name,
+            paired_ms: peer.paired_ms,
+        }
+    }
+}
+
+/// Pairing QR text plus the human-readable one-time code.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiPairing {
+    pub text: String,
+    pub code: String,
+    pub node_id: String,
+    pub device_name: String,
+    pub expires_at_ms: u64,
+}
+
+fn pairing_into_ffi(payload: PairingPayload) -> Result<FfiPairing, FfiError> {
+    let text = payload.encode()?;
+    Ok(FfiPairing {
+        text,
+        code: payload.pair_code,
+        node_id: payload.node_id,
+        device_name: payload.device_name,
+        expires_at_ms: now_ms() + DEFAULT_CODE_TTL.as_millis() as u64,
+    })
+}
+
+/// Result of a successful pairing handshake.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiPairResult {
+    pub node_id: String,
+    pub device_name: String,
+    pub channel: String,
+    pub channel_label: String,
+}
+
+/// Transfer progress pushed to the host.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiTransfer {
+    pub transfer_id: String,
+    pub direction: String,
+    pub name: String,
+    pub total: u64,
+    pub transferred: u64,
+    pub state: String,
+    pub error: Option<String>,
+}
+
+impl From<TransferUpdate> for FfiTransfer {
+    fn from(update: TransferUpdate) -> Self {
+        FfiTransfer {
+            transfer_id: update.transfer_id,
+            direction: match update.direction {
+                TransferDirection::Send => "send",
+                TransferDirection::Receive => "receive",
+            }
+            .to_string(),
+            state: match update.state {
+                TransferState::Active => "active",
+                TransferState::Paused => "paused",
+                TransferState::Completed => "completed",
+                TransferState::Failed => "failed",
+                TransferState::Cancelled => "cancelled",
+            }
+            .to_string(),
+            name: update.name,
+            total: update.total,
+            transferred: update.transferred,
+            error: update.error,
+        }
+    }
+}
+
+/// Where a clipboard image should end up on the receiver.
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiImageTarget {
+    Clipboard,
+    SaveFile,
+}
+
+impl From<FfiImageTarget> for ImageTarget {
+    fn from(target: FfiImageTarget) -> Self {
+        match target {
+            FfiImageTarget::Clipboard => ImageTarget::Clipboard,
+            FfiImageTarget::SaveFile => ImageTarget::SaveFile,
+        }
+    }
+}
+
+/// Local transfer controls.
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiTransferAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl From<FfiTransferAction> for TransferAction {
+    fn from(action: FfiTransferAction) -> Self {
+        match action {
+            FfiTransferAction::Pause => TransferAction::Pause,
+            FfiTransferAction::Resume => TransferAction::Resume,
+            FfiTransferAction::Cancel => TransferAction::Cancel,
+        }
+    }
+}
+
+/// Host callbacks. Implemented in Kotlin; invoked from core background tasks,
+/// so implementations must marshal to the UI thread themselves.
+#[uniffi::export(foreign)]
+pub trait AirLoomCallbacks: Send + Sync {
+    fn on_peer_state(&self, peer: Option<FfiPeer>);
+    fn on_clipboard_text(&self, text: String);
+    fn on_notification(&self, package: String, title: String, body: String);
+    fn on_image(&self, target: FfiImageTarget, format: String, bytes: Vec<u8>, saved_path: Option<String>);
+    fn on_transfer(&self, update: FfiTransfer);
+}
+
+struct CallbackBridge {
+    host: Arc<dyn AirLoomCallbacks>,
+}
+
+impl CoreCallbacks for CallbackBridge {
+    fn on_peer_state(&self, peer: Option<PeerSnapshot>) {
+        self.host.on_peer_state(peer.map(FfiPeer::from));
+    }
+
+    fn on_clipboard_text(&self, text: String) {
+        self.host.on_clipboard_text(text);
+    }
+
+    fn on_notification(&self, notification: NotificationMsg) {
+        self.host.on_notification(
+            notification.package,
+            notification.title,
+            notification.body,
+        );
+    }
+
+    fn on_image(
+        &self,
+        target: ImageTarget,
+        format: String,
+        bytes: Vec<u8>,
+        saved_path: Option<String>,
+    ) {
+        let target = match target {
+            ImageTarget::Clipboard => FfiImageTarget::Clipboard,
+            ImageTarget::SaveFile => FfiImageTarget::SaveFile,
+        };
+        self.host.on_image(target, format, bytes, saved_path);
+    }
+
+    fn on_transfer(&self, update: TransferUpdate) {
+        self.host.on_transfer(update.into());
+    }
+}
+
+/// FFI object owned by the Kotlin side for the whole app lifetime.
+#[derive(uniffi::Object)]
+pub struct AirLoomClient {
+    core: Arc<AirLoomCore>,
+    /// Owned runtime: dropped last, keeps all core background tasks alive.
+    #[allow(dead_code)]
+    runtime: tokio::runtime::Runtime,
+}
+
+#[uniffi::export]
+impl AirLoomClient {
+    /// Starts the core on a dedicated multi-threaded tokio runtime.
+    #[uniffi::constructor]
+    pub fn new(config: FfiConfig) -> Result<Arc<Self>, FfiError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .thread_name("airloom-core")
+            .build()?;
+        let core_config = config.into_core()?;
+        let core = runtime.block_on(AirLoomCore::start(core_config))?;
+        Ok(Arc::new(Self { core, runtime }))
+    }
+
+    /// Installs (or replaces) the Kotlin callback implementation.
+    pub fn set_callbacks(&self, callbacks: Arc<dyn AirLoomCallbacks>) {
+        self.core
+            .set_callbacks(Arc::new(CallbackBridge { host: callbacks }));
+    }
+
+    pub fn local_id(&self) -> String {
+        self.core.local_id().to_string()
+    }
+
+    pub fn device_name(&self) -> String {
+        self.core.device_name()
+    }
+
+    pub fn status(&self) -> FfiStatus {
+        self.core.status().into()
+    }
+
+    pub fn trusted_peers(&self) -> Vec<FfiTrustedPeer> {
+        self.core
+            .trusted_peers()
+            .into_iter()
+            .map(FfiTrustedPeer::from)
+            .collect()
+    }
+
+    pub fn transfers(&self) -> Vec<FfiTransfer> {
+        self.core.transfers().into_iter().map(FfiTransfer::from).collect()
+    }
+
+    pub fn forget_peer(&self, node_id: String) -> Result<bool, FfiError> {
+        Ok(self.core.forget_peer(&node_id)?)
+    }
+
+    /// Current pairing QR payload (fresh one-time code on first call).
+    pub fn pairing(&self) -> Result<FfiPairing, FfiError> {
+        pairing_into_ffi(self.core.pairing_payload()?)
+    }
+
+    /// Rotates the one-time code and returns a fresh QR payload.
+    pub fn refresh_pairing(&self) -> Result<FfiPairing, FfiError> {
+        pairing_into_ffi(self.core.refresh_pairing_code()?)
+    }
+
+    /// Free-form diagnostics (ring buffer export) for the settings screen.
+    pub fn export_logs(&self) -> String {
+        self.core.export_logs()
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl AirLoomClient {
+    /// Pairs by scanning the other device's QR payload text.
+    pub async fn pair_with_text(&self, text: String) -> Result<FfiPairResult, FfiError> {
+        let payload = PairingPayload::decode(&text)?;
+        self.core.pair_device(&payload).await?;
+        let status = self.core.status();
+        Ok(FfiPairResult {
+            node_id: payload.node_id,
+            device_name: payload.device_name,
+            channel: channel_str(status.channel),
+            channel_label: status.channel_label,
+        })
+    }
+
+    pub async fn reconnect(&self) -> Result<bool, FfiError> {
+        Ok(self.core.reconnect().await?)
+    }
+
+    /// Sends clipboard text; returns false when suppressed as an echo.
+    pub async fn send_clipboard_text(&self, text: String) -> Result<bool, FfiError> {
+        Ok(self.core.send_clipboard_text(&text).await?)
+    }
+
+    pub async fn send_notification(
+        &self,
+        package_name: String,
+        title: String,
+        body: String,
+    ) -> Result<bool, FfiError> {
+        let notification = NotificationMsg {
+            package: package_name,
+            title,
+            body,
+            posted_ms: now_ms(),
+        };
+        Ok(self.core.send_notification(&notification).await?)
+    }
+
+    /// Sends an original-resolution clipboard image (or a file to save).
+    pub async fn send_clipboard_image(
+        &self,
+        bytes: Vec<u8>,
+        format: String,
+        target: FfiImageTarget,
+        suggested_name: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.core
+            .send_clipboard_image(&bytes, &format, target.into(), suggested_name)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_remote_dir(
+        &self,
+        root: String,
+        rel: String,
+    ) -> Result<Vec<FfiEntry>, FfiError> {
+        Ok(self
+            .core
+            .list_remote_dir(&root, &rel)
+            .await?
+            .into_iter()
+            .map(FfiEntry::from)
+            .collect())
+    }
+
+    pub async fn request_thumbnail(&self, root: String, rel: String) -> Result<Vec<u8>, FfiError> {
+        Ok(self.core.request_thumbnail(&root, &rel).await?)
+    }
+
+    /// Pushes one whitelisted local file to the peer; returns a transfer id.
+    pub async fn push_file(&self, root: String, rel: String) -> Result<String, FfiError> {
+        Ok(self.core.push_file(&root, &rel).await?)
+    }
+
+    /// Downloads one remote file into the output directory; returns a transfer id.
+    pub async fn fetch_file(
+        &self,
+        root: String,
+        rel: String,
+        dest_rel: String,
+    ) -> Result<String, FfiError> {
+        Ok(self.core.fetch_file(&root, &rel, &dest_rel).await?)
+    }
+
+    pub async fn control_transfer(
+        &self,
+        transfer_id: String,
+        action: FfiTransferAction,
+    ) -> Result<(), FfiError> {
+        self.core.control_transfer(&transfer_id, action.into()).await?;
+        Ok(())
+    }
+
+    /// Stops background tasks and closes the endpoint.
+    pub async fn shutdown(&self) {
+        self.core.shutdown().await;
+    }
+}

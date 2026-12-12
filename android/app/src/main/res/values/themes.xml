@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Hard light theme only: no values-night variant, no dynamic darkening. -->
+    <style name="Theme.AirLoom" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/airloom_background</item>
+        <item name="android:statusBarColor">@color/airloom_background</item>
+        <item name="android:navigationBarColor">@color/airloom_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

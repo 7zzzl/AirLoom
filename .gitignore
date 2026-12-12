@@ -1,0 +1,34 @@
+# Rust
+/target
+**/target
+*.pdb
+*.part
+
+# Node / Tauri
+node_modules/
+dist/
+.vite/
+/desktop/src-tauri/gen/
+
+# Android / Gradle
+.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local runtime
+*.log
+airloom_data/
+.envprobe/

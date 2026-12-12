@@ -1,0 +1,15 @@
+[package]
+name = "airloom-desktop"
+version = "0.1.0"
+description = "AirLoom Windows desktop shell (Tauri 2)"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.dev]
+incremental = true

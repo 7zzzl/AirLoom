@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="airloom_background">#F7F8FA</color>
+    <color name="airloom_surface">#FFFFFF</color>
+    <color name="airloom_text">#111827</color>
+    <color name="airloom_muted">#6B7280</color>
+    <color name="airloom_line">#E5E7EB</color>
+    <color name="airloom_green">#22C55E</color>
+</resources>

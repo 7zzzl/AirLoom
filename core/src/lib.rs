@@ -1,0 +1,36 @@
+//! # airloom-core
+//!
+//! Shared Rust core for AirLoom: a purely local, cloud-business-server-free
+//! bridge between Windows and Android.
+//!
+//! * [`transport`] — `Transport` abstraction plus the iroh QUIC implementation.
+//! * [`protocol`] — the dual-stream (control/data) binary protocol.
+//! * [`sync`] — clipboard and notification anti-echo deduplication.
+//! * [`files`] — traversal-proof, whitelisted file service with thumbnails and
+//!   resumable 1 MiB chunked transfers.
+//! * [`pairing`] — QR payloads, one-time codes, persisted trust list.
+//! * [`logging`] — in-memory ring diagnostics with text export.
+//! * [`node`] — the `AirLoomCore` orchestrator used by both frontends.
+
+pub mod chunk;
+pub mod error;
+pub mod ffi;
+pub mod files;
+pub mod logging;
+pub mod node;
+pub mod pairing;
+pub mod protocol;
+pub mod sync;
+pub mod transport;
+
+uniffi::setup_scaffolding!();
+
+pub use error::{CoreError, Result};
+pub use logging::{export_logs, LogLevel, RingLog};
+pub use node::{
+    AirLoomCore, CoreCallbacks, CoreConfig, PeerSnapshot, RelaySetting, StatusSnapshot,
+    TransferDirection, TransferState, TransferUpdate,
+};
+pub use pairing::{PairingPayload, TrustStore, TrustedPeer};
+pub use protocol::FileEntry;
+pub use transport::{ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind};
