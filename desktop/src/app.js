@@ -537,6 +537,22 @@ function openFeedDetail(item) {
   $("detail-meta").textContent = `${source} · ${formatTime(item.ts)}${latency}`;
   $("detail-title").textContent = item.title && item.title !== "通知" ? item.title : app.name;
   $("detail-body").textContent = item.text || "";
+  const images = Array.isArray(item.images) ? item.images : [];
+  const imageBox = $("detail-images");
+  imageBox.innerHTML = images
+    .map((image) => `<img alt="通知图片" src="${image.data_url}" />`)
+    .join("");
+  imageBox.classList.toggle("hidden", images.length === 0);
+  const save = $("detail-save-images");
+  save.classList.toggle("hidden", images.length === 0);
+  save.onclick = async () => {
+    try {
+      const paths = await call("save_feed_images", { id: item.id });
+      notify("success", `已保存 ${paths.length} 张图片`);
+    } catch {
+      /* handled */
+    }
+  };
   $("detail-copy").onclick = () => copyFeed(item.id, null);
   $("detail-close").onclick = () => $("feed-detail-modal").classList.add("hidden");
   $("feed-detail-modal").classList.remove("hidden");
@@ -597,6 +613,7 @@ function renderFeed() {
 
       if (isNotification) {
         const app = appInfo(item);
+        const images = Array.isArray(item.images) ? item.images : [];
         const icon = item.icon
           ? `<div class="app-icon"><img alt="" src="${item.icon}" /></div>`
           : `<div class="app-badge ${app.tone}">${esc(app.glyph)}</div>`;
@@ -607,6 +624,14 @@ function renderFeed() {
             ${feedMeta(item, `<span class="app-name">${esc(app.name)}</span>`)}
             <div class="feed-title">${esc(item.title || app.name)}</div>
             <div class="feed-text short">${esc(text)}</div>
+            ${
+              images.length
+                ? `<div class="notification-thumbs">${images
+                    .slice(0, 3)
+                    .map((image) => `<img alt="通知图片" src="${image.data_url}" />`)
+                    .join("")}</div>`
+                : ""
+            }
           </div>
         </article>`;
       }

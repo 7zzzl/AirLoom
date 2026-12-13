@@ -29,6 +29,7 @@ import uniffi.airloom_core.FfiConfig
 import uniffi.airloom_core.FfiEntry
 import uniffi.airloom_core.FfiException
 import uniffi.airloom_core.FfiImageTarget
+import uniffi.airloom_core.FfiNotificationImage
 import uniffi.airloom_core.FfiPairResult
 import uniffi.airloom_core.FfiPairing
 import uniffi.airloom_core.FfiPeer
@@ -93,6 +94,7 @@ object CoreHolder {
             title: String,
             body: String,
             iconPng: ByteArray?,
+            images: List<FfiNotificationImage>,
             postedMs: ULong,
         ) {
             scope.launch {
@@ -100,6 +102,9 @@ object CoreHolder {
                 NotificationHelper.postRemote(appContext, packageName, title.ifBlank { label }, body)
                 val icon = iconPng?.takeIf { it.isNotEmpty() }?.let {
                     "data:image/png;base64," + android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)
+                }
+                val imageUrls = images.map {
+                    "data:${it.mime};base64," + android.util.Base64.encodeToString(it.data, android.util.Base64.NO_WRAP)
                 }
                 val latency = if (postedMs > 0uL) {
                     (System.currentTimeMillis() - postedMs.toLong()).coerceAtLeast(0)
@@ -115,6 +120,7 @@ object CoreHolder {
                         appName = label,
                         packageName = packageName,
                         icon = icon,
+                        images = imageUrls,
                         latencyMs = latency,
                     ),
                 )

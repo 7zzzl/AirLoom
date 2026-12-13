@@ -13,13 +13,14 @@ use airloom_core::node::{
     AirLoomCore, CoreCallbacks, CoreConfig, PeerSnapshot, RelaySetting, TransferState,
     TransferUpdate,
 };
-use airloom_core::protocol::{ImageTarget, NotificationMsg};
+use airloom_core::protocol::{ImageTarget, NotificationImage, NotificationMsg};
 use airloom_core::transport::ChannelKind;
 
 #[derive(Default)]
 struct Recorder {
     texts: Mutex<Vec<String>>,
     notes: Mutex<Vec<(String, String, String)>>,
+    note_images: Mutex<Vec<usize>>,
     transfers: Mutex<Vec<TransferUpdate>>,
 }
 
@@ -31,10 +32,15 @@ impl CoreCallbacks for Recorder {
     }
 
     fn on_notification(&self, notification: NotificationMsg) {
-        self.notes
+        self.note_images
             .lock()
             .unwrap()
-            .push((notification.package, notification.title, notification.body));
+            .push(notification.images.len());
+        self.notes.lock().unwrap().push((
+            notification.package,
+            notification.title,
+            notification.body,
+        ));
     }
 
     fn on_image(
@@ -129,9 +135,27 @@ async fn pairing_authenticates_and_rejects_strangers() {
         &base.path().join("a-out"),
     )
     .await;
-    let b = start_node("Bravo", &base.path().join("b"), vec![], &base.path().join("b-out")).await;
-    let c = start_node("Charlie", &base.path().join("c"), vec![], &base.path().join("c-out")).await;
-    let d = start_node("Delta", &base.path().join("d"), vec![], &base.path().join("d-out")).await;
+    let b = start_node(
+        "Bravo",
+        &base.path().join("b"),
+        vec![],
+        &base.path().join("b-out"),
+    )
+    .await;
+    let c = start_node(
+        "Charlie",
+        &base.path().join("c"),
+        vec![],
+        &base.path().join("c-out"),
+    )
+    .await;
+    let d = start_node(
+        "Delta",
+        &base.path().join("d"),
+        vec![],
+        &base.path().join("d-out"),
+    )
+    .await;
 
     let payload = a.pairing_payload().expect("payload");
 
@@ -173,8 +197,20 @@ async fn pairing_authenticates_and_rejects_strangers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn clipboard_and_notification_dedup_across_nodes() {
     let base = tempfile::tempdir().unwrap();
-    let a = start_node("Alpha", &base.path().join("a"), vec![], &base.path().join("a-out")).await;
-    let b = start_node("Bravo", &base.path().join("b"), vec![], &base.path().join("b-out")).await;
+    let a = start_node(
+        "Alpha",
+        &base.path().join("a"),
+        vec![],
+        &base.path().join("a-out"),
+    )
+    .await;
+    let b = start_node(
+        "Bravo",
+        &base.path().join("b"),
+        vec![],
+        &base.path().join("b-out"),
+    )
+    .await;
 
     let recorder_a = Arc::new(Recorder::default());
     let recorder_b = Arc::new(Recorder::default());
@@ -214,6 +250,12 @@ async fn clipboard_and_notification_dedup_across_nodes() {
         title: "Tom".to_string(),
         body: "see you at 8".to_string(),
         posted_ms: 0,
+        images: vec![NotificationImage {
+            mime: "image/png".to_string(),
+            width: 2,
+            height: 2,
+            data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP8z8Dwn4GBgYGJAQoAHgQCAf2X2S0AAAAASUVORK5CYII=".to_string(),
+        }],
         ..Default::default()
     };
     assert!(b.send_notification(&notification).await.unwrap());
@@ -226,6 +268,7 @@ async fn clipboard_and_notification_dedup_across_nodes() {
         recorder_a.notes.lock().unwrap()[0].0,
         "com.example.chat".to_string()
     );
+    assert_eq!(recorder_a.note_images.lock().unwrap()[0], 1);
     assert!(!a.send_notification(&notification).await.unwrap());
 }
 
@@ -244,7 +287,13 @@ async fn remote_file_access_blocks_traversal() {
         &base.path().join("a-out"),
     )
     .await;
-    let b = start_node("Bravo", &base.path().join("b"), vec![], &base.path().join("b-out")).await;
+    let b = start_node(
+        "Bravo",
+        &base.path().join("b"),
+        vec![],
+        &base.path().join("b-out"),
+    )
+    .await;
     let payload = a.pairing_payload().unwrap();
     b.pair_device(&payload).await.unwrap();
     wait_peer_online(&a).await;
@@ -291,7 +340,9 @@ async fn remote_file_access_blocks_traversal() {
     // The legitimate listing still works.
     let entries = b.list_remote_dir("shared", "").await.unwrap();
     assert!(entries.iter().any(|entry| entry.name == "ok.txt"));
-    assert!(entries.iter().any(|entry| entry.name == "sub" && entry.is_dir));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.name == "sub" && entry.is_dir));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -313,7 +364,13 @@ async fn thumbnail_is_generated_at_200px() {
         &base.path().join("a-out"),
     )
     .await;
-    let b = start_node("Bravo", &base.path().join("b"), vec![], &base.path().join("b-out")).await;
+    let b = start_node(
+        "Bravo",
+        &base.path().join("b"),
+        vec![],
+        &base.path().join("b-out"),
+    )
+    .await;
     b.pair_device(&a.pairing_payload().unwrap()).await.unwrap();
     wait_peer_online(&a).await;
 
@@ -375,7 +432,10 @@ async fn chunked_transfer_resumes_and_verifies_content() {
         .expect("resumed fetch succeeds");
     let received = std::fs::read(&final_path).unwrap();
     assert_eq!(received.len(), source.len());
-    assert_eq!(received, source, "resumed file must match the source byte-for-byte");
+    assert_eq!(
+        received, source,
+        "resumed file must match the source byte-for-byte"
+    );
     assert!(!part_path.exists(), "part file must be renamed away");
 
     let update = b

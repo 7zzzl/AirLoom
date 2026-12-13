@@ -20,6 +20,8 @@ data class FeedItem(
     val appName: String? = null,
     val packageName: String? = null,
     val icon: String? = null,
+    /** Inline notification pictures as `data:image/...;base64,...` URLs. */
+    val images: List<String> = emptyList(),
     /** End-to-end latency from the sender's post time. */
     val latencyMs: Long? = null,
 )
@@ -68,6 +70,9 @@ class FeedStore private constructor(context: Context) {
                     appName = o.optString("appName").takeIf { it.isNotEmpty() },
                     packageName = o.optString("packageName").takeIf { it.isNotEmpty() },
                     icon = o.optString("icon").takeIf { it.isNotEmpty() },
+                    images = (0 until (o.optJSONArray("images")?.length() ?: 0)).mapNotNull { index ->
+                        o.optJSONArray("images")?.optString(index)?.takeIf { it.isNotEmpty() }
+                    },
                     latencyMs = o.optLong("latencyMs").takeIf { it > 0 },
                 )
             }
@@ -90,6 +95,9 @@ class FeedStore private constructor(context: Context) {
                     item.appName?.let { put("appName", it) }
                     item.packageName?.let { put("packageName", it) }
                     item.icon?.let { put("icon", it) }
+                    if (item.images.isNotEmpty()) {
+                        put("images", JSONArray().apply { item.images.forEach { put(it) } })
+                    }
                     item.latencyMs?.let { put("latencyMs", it) }
                 },
             )

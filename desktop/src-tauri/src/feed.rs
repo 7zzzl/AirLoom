@@ -10,6 +10,16 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Default, Serialize)]
+pub struct FeedImage {
+    pub data_url: String,
+    pub width: u32,
+    pub height: u32,
+    /// Raw compressed bytes, kept for saving; never sent to the webview.
+    #[serde(skip)]
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FeedItem {
     pub id: String,
     pub ts: u64,
@@ -38,6 +48,9 @@ pub struct FeedItem {
     /// End-to-end latency from the sender's post time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
+    /// Inline notification pictures (data URLs for display, bytes for saving).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<FeedImage>,
     /// Original pixel size for image cards (0 when unknown).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub width: u32,
@@ -98,6 +111,20 @@ pub fn image_data_url(bytes: &[u8], mime: &str) -> String {
 pub fn icon_data_url(encoded: &str) -> Option<String> {
     let bytes = STANDARD.decode(encoded).ok()?;
     (!bytes.is_empty()).then(|| image_data_url(&bytes, "image/png"))
+}
+
+/// Decodes one inline notification picture into a feed image.
+pub fn feed_image(encoded: &str, mime: &str, width: u32, height: u32) -> Option<FeedImage> {
+    let bytes = STANDARD.decode(encoded).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(FeedImage {
+        data_url: image_data_url(&bytes, mime),
+        width,
+        height,
+        bytes,
+    })
 }
 
 pub fn push(app: &AppHandle, item: FeedItem) {

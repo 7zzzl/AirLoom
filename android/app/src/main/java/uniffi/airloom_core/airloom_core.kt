@@ -722,7 +722,7 @@ internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod1 : com.sun.jna.
     fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod2 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
@@ -876,7 +876,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_text(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_notification(`ptr`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`postedMs`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_notification(`ptr`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_image(`ptr`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -922,7 +922,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_text(`ptr`: Long,`text`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_airloom_core_fn_method_airloomclient_send_notification(`ptr`: Long,`packageName`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`postedMs`: Long,
+    external fun uniffi_airloom_core_fn_method_airloomclient_send_notification(`ptr`: Long,`packageName`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_set_callbacks(`ptr`: Long,`callbacks`: Long,uniffi_out_err: Pointer, 
     ): Unit
@@ -1059,7 +1059,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_text() and 0xFFFF) != 8411) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_notification() and 0xFFFF) != 27093) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_notification() and 0xFFFF) != 53540) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_image() and 0xFFFF) != 37170) {
@@ -1119,7 +1119,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_text() and 0xFFFF) != 9858) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_notification() and 0xFFFF) != 30566) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_notification() and 0xFFFF) != 59249) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_callbacks() and 0xFFFF) != 2701) {
@@ -1623,7 +1623,7 @@ public interface AirLoomCallbacks {
     
     fun `onClipboardText`(`text`: kotlin.String)
     
-    fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `postedMs`: kotlin.ULong)
+    fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong)
     
     fun `onImage`(`target`: FfiImageTarget, `format`: kotlin.String, `bytes`: kotlin.ByteArray, `savedPath`: kotlin.String?)
     
@@ -1768,7 +1768,7 @@ open class AirLoomCallbacksImpl: Disposable, AutoCloseable, AirLoomCallbacks
     
     
 
-    override fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `postedMs`: kotlin.ULong)
+    override fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong)
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -1780,6 +1780,7 @@ open class AirLoomCallbacksImpl: Disposable, AutoCloseable, AirLoomCallbacks
         FfiConverterString.lower(`title`),
         FfiConverterString.lower(`body`),
         FfiConverterOptionalByteArray.lower(`iconPng`),
+        FfiConverterSequenceTypeFfiNotificationImage.lower(`images`),
         FfiConverterULong.lower(`postedMs`),_status)
 }
     }
@@ -1858,7 +1859,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
         }
     }
     internal object `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod2 {
-        override fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`onNotification`(
@@ -1867,6 +1868,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
                     FfiConverterString.lift(`title`),
                     FfiConverterString.lift(`body`),
                     FfiConverterOptionalByteArray.lift(`iconPng`),
+                    FfiConverterSequenceTypeFfiNotificationImage.lift(`images`),
                     FfiConverterULong.lift(`postedMs`),
                 )
             }
@@ -2134,7 +2136,7 @@ public interface AirLoomClientInterface {
      */
     suspend fun `sendClipboardText`(`text`: kotlin.String): kotlin.Boolean
     
-    suspend fun `sendNotification`(`packageName`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `postedMs`: kotlin.ULong): kotlin.Boolean
+    suspend fun `sendNotification`(`packageName`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong): kotlin.Boolean
     
     /**
      * Installs (or replaces) the Kotlin callback implementation.
@@ -2644,7 +2646,7 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     
     @Throws(FfiException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `sendNotification`(`packageName`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `postedMs`: kotlin.ULong) : kotlin.Boolean {
+    override suspend fun `sendNotification`(`packageName`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong) : kotlin.Boolean {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_notification(
@@ -2655,6 +2657,7 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
         FfiConverterString.lower(`title`),
         FfiConverterString.lower(`body`),
         FfiConverterOptionalByteArray.lower(`iconPng`),
+        FfiConverterSequenceTypeFfiNotificationImage.lower(`images`),
         FfiConverterULong.lower(`postedMs`),
             )
         },
@@ -2909,6 +2912,63 @@ public object FfiConverterTypeFfiEntry: FfiConverterRustBuffer<FfiEntry> {
             FfiConverterULong.write(value.`size`, buf)
             FfiConverterULong.write(value.`modifiedMs`, buf)
             FfiConverterBoolean.write(value.`isImage`, buf)
+    }
+}
+
+
+
+/**
+ * One inline picture attached to a notification.
+ */
+data class FfiNotificationImage (
+    /**
+     * `image/jpeg` or `image/png`.
+     */
+    var `mime`: kotlin.String
+    , 
+    var `width`: kotlin.UInt
+    , 
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * Compressed image bytes.
+     */
+    var `data`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiNotificationImage: FfiConverterRustBuffer<FfiNotificationImage> {
+    override fun read(buf: ByteBuffer): FfiNotificationImage {
+        return FfiNotificationImage(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiNotificationImage) = (
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterByteArray.allocationSize(value.`data`)
+    )
+
+    override fun write(value: FfiNotificationImage, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterByteArray.write(value.`data`, buf)
     }
 }
 
@@ -3670,6 +3730,34 @@ public object FfiConverterSequenceTypeFfiEntry: FfiConverterRustBuffer<List<FfiE
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiEntry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiNotificationImage: FfiConverterRustBuffer<List<FfiNotificationImage>> {
+    override fun read(buf: ByteBuffer): List<FfiNotificationImage> {
+        val len = buf.getInt()
+        return List<FfiNotificationImage>(len) {
+            FfiConverterTypeFfiNotificationImage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiNotificationImage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiNotificationImage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiNotificationImage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiNotificationImage.write(it, buf)
         }
     }
 }

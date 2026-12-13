@@ -315,6 +315,16 @@ pub struct ClipboardTextMsg {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationImage {
+    /// `image/jpeg` or `image/png`.
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    /// Base64-encoded compressed image bytes.
+    pub data_base64: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct NotificationMsg {
     pub package: String,
@@ -327,13 +337,35 @@ pub struct NotificationMsg {
     /// Optional base64-encoded PNG app icon (small, already scaled by sender).
     #[serde(default)]
     pub icon_png: Option<String>,
+    /// Inline pictures carried by the notification (bounded by the sender).
+    #[serde(default)]
+    pub images: Vec<NotificationImage>,
 }
 
 impl NotificationMsg {
-    /// Dedup key: package + title + body.
+    /// Dedup key: package + title + body + image fingerprints.
     pub fn dedup_key(&self) -> String {
-        format!("{}\u{1f}{}\u{1f}{}", self.package, self.title, self.body)
+        let mut key = format!("{}\u{1f}{}\u{1f}{}", self.package, self.title, self.body);
+        for image in &self.images {
+            key.push('\u{1f}');
+            key.push_str(&image_fingerprint(image));
+        }
+        key
     }
+}
+
+fn image_fingerprint(image: &NotificationImage) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(image.data_base64.as_bytes());
+    let digest = hasher.finalize();
+    format!(
+        "{}:{}x{}:{}",
+        image.mime,
+        image.width,
+        image.height,
+        hex::encode(&digest[..8])
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -493,7 +525,10 @@ mod tests {
         }
         assert!(StreamType::from_u8(0x03).is_none());
 
-        for raw in [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a] {
+        for raw in [
+            0x01u8, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+            0x19, 0x1a,
+        ] {
             let kind = MsgKind::from_u8(raw).unwrap();
             assert_eq!(kind.as_u8(), raw);
         }
@@ -539,5 +574,25 @@ mod tests {
         let (got_hash, got) = read_chunk_payload(&mut b, len).await.unwrap();
         assert_eq!(got_hash, hash);
         assert_eq!(got, data);
+    }
+
+    #[test]
+    fn notification_images_affect_dedup_key() {
+        let base = NotificationMsg {
+            package: "com.example.chat".into(),
+            title: "Alice".into(),
+            body: "hello".into(),
+            ..Default::default()
+        };
+        assert_eq!(base.dedup_key(), base.clone().dedup_key());
+
+        let mut with_image = base.clone();
+        with_image.images.push(NotificationImage {
+            mime: "image/png".into(),
+            width: 10,
+            height: 10,
+            data_base64: "AA==".into(),
+        });
+        assert_ne!(base.dedup_key(), with_image.dedup_key());
     }
 }

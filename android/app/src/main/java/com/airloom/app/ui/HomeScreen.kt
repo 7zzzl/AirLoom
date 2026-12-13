@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -535,6 +537,26 @@ private fun NotificationFeedCard(
                         modifier = Modifier.padding(top = 3.dp),
                     )
                 }
+                if (item.images.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        item.images.take(3).forEachIndexed { index, url ->
+                            val preview = rememberNotificationImage(item.id, index, url)
+                            preview?.let {
+                                Image(
+                                    it.bitmap.asImageBitmap(),
+                                    contentDescription = "通知图片",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                )
+                            }
+                        }
+                    }
+                }
                 Text(
                     "${sourceLabel(item)} · ${timeLabel(item.ts)}",
                     color = AirFaint,
@@ -642,6 +664,35 @@ private fun NotificationDetailSheet(
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
                 )
+            }
+            if (item.images.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                item.images.forEachIndexed { index, url ->
+                    val preview = rememberNotificationImage(item.id, index, url)
+                    preview?.let {
+                        Image(
+                            it.bitmap.asImageBitmap(),
+                            contentDescription = "通知图片",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .padding(bottom = 8.dp),
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { saveNotificationImages(context, item, onToast) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("保存图片", fontSize = 14.sp)
+                }
             }
             Spacer(Modifier.height(22.dp))
             Button(
@@ -2091,6 +2142,36 @@ private fun rememberPreviewImage(item: FeedItem): PreviewImage? {
         value = loaded
     }
     return state.value
+}
+
+@Composable
+private fun rememberNotificationImage(id: String, index: Int, url: String): PreviewImage? {
+    val state = produceState<PreviewImage?>(initialValue = null, id, index, url) {
+        value = withContext(Dispatchers.IO) { decodeDataUrlPreview(url) }
+    }
+    return state.value
+}
+
+private fun saveNotificationImages(context: Context, item: FeedItem, onToast: (String) -> Unit) {
+    var saved = 0
+    item.images.forEachIndexed { index, url ->
+        val comma = url.indexOf(',')
+        if (comma <= 0) return@forEachIndexed
+        val meta = url.substring(0, comma)
+        val payload = url.substring(comma + 1)
+        val bytes = runCatching {
+            if (meta.contains("base64", ignoreCase = true)) {
+                Base64.decode(payload, Base64.DEFAULT)
+            } else {
+                Uri.decode(payload).toByteArray()
+            }
+        }.getOrNull() ?: return@forEachIndexed
+        val format = meta.substringAfter("data:image/", "png").substringBefore(';')
+        val extension = if (format == "jpeg") "jpg" else format
+        val name = "AirLoom_${System.currentTimeMillis()}_${index + 1}.$extension"
+        if (ClipboardBridge.saveImage(context, bytes, format, name) != null) saved += 1
+    }
+    onToast(if (saved > 0) "已保存 $saved 张图片到相册" else "保存图片失败")
 }
 
 private fun copyImageToClipboard(context: Context, item: FeedItem, preview: PreviewImage?): Boolean =

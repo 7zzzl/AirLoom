@@ -62,6 +62,7 @@ fn main() {
             commands::feed_items,
             commands::clear_feed,
             commands::copy_feed,
+            commands::save_feed_images,
             commands::transfers,
             commands::transfer_action,
             commands::power_status,

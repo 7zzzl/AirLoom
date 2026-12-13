@@ -91,7 +91,8 @@ APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
      `adb shell appops set com.airloom.app READ_CLIPBOARD allow`，在电脑执行一次即可。
    - **仅手动分享**：不后台轮询，只用分享面板/应用内按钮手动发送。
 3. **通知转发**：系统设置 → 通知使用权 → 允许 AirLoom；在应用设置页开启“接收手机通知”，
-   可按应用勾选白名单（默认短信、微信、外卖等）。
+   可按应用勾选白名单（默认短信、微信、外卖等）。通知自带图片会随文字一起同步：电脑端在
+   详情里可保存原图，手机端可“保存图片”到相册；图片不会写入剪贴板。
 4. **文件互访**：授予“所有文件访问权限”（`MANAGE_EXTERNAL_STORAGE`），电脑可浏览手机
    Download/Pictures/Documents 等白名单目录。
 5. **分享面板**：“复制到电脑”“发送到电脑”两个 Direct Share 入口固定在分享面板第一排；

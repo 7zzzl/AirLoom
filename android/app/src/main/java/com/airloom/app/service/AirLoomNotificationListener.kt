@@ -13,10 +13,12 @@ import com.airloom.app.data.FeedItem
 import com.airloom.app.data.NotifyDiag
 import com.airloom.app.data.NotifyDiagStore
 import com.airloom.app.sync.CoreHolder
+import com.airloom.app.sync.NotificationImages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import uniffi.airloom_core.FfiNotificationImage
 import java.io.ByteArrayOutputStream
 
 /**
@@ -79,31 +81,45 @@ class AirLoomNotificationListener : NotificationListenerService() {
         }
 
         val icon = iconDataUrl(sbn.packageName)
-        CoreHolder.addFeed(
-            FeedItem(
-                kind = "notification",
-                title = title.ifBlank { appName },
-                text = body,
-                source = "phone",
-                appName = appName,
-                packageName = sbn.packageName,
-                icon = icon,
-            ),
-        )
-
         val iconBytes = icon?.substringAfter("base64,")?.let {
             runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()
         }
         val postedAt = sbn.postTime.takeIf { it > 0 } ?: now
         scope.launch {
+            val pictures = runCatching { NotificationImages.extract(this@AirLoomNotificationListener, notification) }
+                .getOrDefault(emptyList())
+            val imageUrls = pictures.map {
+                "data:${it.mime};base64," + Base64.encodeToString(it.bytes, Base64.NO_WRAP)
+            }
+            CoreHolder.addFeed(
+                FeedItem(
+                    kind = "notification",
+                    title = title.ifBlank { appName },
+                    text = body,
+                    source = "phone",
+                    appName = appName,
+                    packageName = sbn.packageName,
+                    icon = icon,
+                    images = imageUrls,
+                ),
+            )
+            if (!CoreHolder.isOnline()) return@launch
+            val images = pictures.map {
+                FfiNotificationImage(
+                    mime = it.mime,
+                    width = it.width.toUInt(),
+                    height = it.height.toUInt(),
+                    data = it.bytes,
+                )
+            }
             runCatching {
-                if (!CoreHolder.isOnline()) return@runCatching
                 CoreHolder.ensureClient().sendNotification(
                     sbn.packageName,
                     appName,
                     title,
                     body,
                     iconBytes,
+                    images,
                     postedAt.toULong(),
                 )
             }.onFailure { Log.d(TAG, "forward skipped: ${it.message}") }
@@ -118,7 +134,10 @@ class AirLoomNotificationListener : NotificationListenerService() {
         if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return "分组摘要"
         if (notification.extras?.getBoolean("android.isGroupSummary") == true) return "分组摘要"
         if (sbn.isOngoing) return "常驻/进行中通知"
-        if (notification.extras?.containsKey(Notification.EXTRA_PROGRESS) == true) return "进度通知"
+        val extras = notification.extras
+        val progressMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
+        val indeterminate = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE) == true
+        if (progressMax > 0 || indeterminate) return "进度通知"
         return when (notification.category) {
             Notification.CATEGORY_SERVICE -> "系统服务类通知"
             Notification.CATEGORY_PROGRESS -> "进度通知"

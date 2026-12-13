@@ -365,6 +365,42 @@ pub async fn copy_remote_image(
 }
 
 #[tauri::command]
+pub fn save_feed_images(app: AppHandle, id: String) -> Result<Vec<String>, String> {
+    let state = app.state::<AppState>();
+    let item = state
+        .feed
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|item| item.id == id)
+        .cloned()
+        .ok_or_else(|| "记录不存在".to_string())?;
+    if item.images.is_empty() {
+        return Err("这条通知没有图片".into());
+    }
+    let dir = std::path::PathBuf::from(state.settings().save_dir).join("notifications");
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let mut saved = Vec::new();
+    for (index, image) in item.images.iter().enumerate() {
+        let ext = if image.data_url.starts_with("data:image/png") {
+            "png"
+        } else {
+            "jpg"
+        };
+        let path = dir.join(format!(
+            "{}-{}.{}",
+            feed::now_ms(),
+            index + 1,
+            ext
+        ));
+        std::fs::write(&path, &image.bytes).map_err(|err| err.to_string())?;
+        saved.push(path.display().to_string());
+    }
+    toast(&app, "success", &format!("已保存 {} 张图片", saved.len()));
+    Ok(saved)
+}
+
+#[tauri::command]
 pub fn feed_items(app: AppHandle) -> Vec<FeedItem> {
     app.state::<AppState>()
         .feed

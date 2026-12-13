@@ -316,6 +316,18 @@ impl CoreCallbacks for DesktopCallbacks {
             .and_then(feed::icon_data_url);
         let latency_ms = (notification.posted_ms > 0)
             .then(|| feed::now_ms().saturating_sub(notification.posted_ms));
+        let images = notification
+            .images
+            .iter()
+            .filter_map(|image| {
+                feed::feed_image(
+                    &image.data_base64,
+                    &image.mime,
+                    image.width,
+                    image.height,
+                )
+            })
+            .collect();
         feed::push(
             &self.app,
             FeedItem {
@@ -335,6 +347,7 @@ impl CoreCallbacks for DesktopCallbacks {
                 package: Some(notification.package.clone()),
                 icon,
                 latency_ms,
+                images,
                 ..Default::default()
             },
         );

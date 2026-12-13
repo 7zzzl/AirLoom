@@ -16,7 +16,9 @@ use crate::node::{
     TransferDirection, TransferState, TransferUpdate,
 };
 use crate::pairing::{PairingPayload, TrustedPeer, DEFAULT_CODE_TTL};
-use crate::protocol::{now_ms, FileEntry, ImageTarget, NotificationMsg, TransferAction};
+use crate::protocol::{
+    now_ms, FileEntry, ImageTarget, NotificationImage, NotificationMsg, TransferAction,
+};
 use crate::transport::ChannelKind;
 
 /// Errors crossing the FFI boundary (rich errors in Kotlin: `FfiException`).
@@ -301,6 +303,17 @@ impl From<FfiTransferAction> for TransferAction {
     }
 }
 
+/// One inline picture attached to a notification.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiNotificationImage {
+    /// `image/jpeg` or `image/png`.
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    /// Compressed image bytes.
+    pub data: Vec<u8>,
+}
+
 /// Host callbacks. Implemented in Kotlin; invoked from core background tasks,
 /// so implementations must marshal to the UI thread themselves.
 #[uniffi::export(foreign)]
@@ -314,9 +327,16 @@ pub trait AirLoomCallbacks: Send + Sync {
         title: String,
         body: String,
         icon_png: Option<Vec<u8>>,
+        images: Vec<FfiNotificationImage>,
         posted_ms: u64,
     );
-    fn on_image(&self, target: FfiImageTarget, format: String, bytes: Vec<u8>, saved_path: Option<String>);
+    fn on_image(
+        &self,
+        target: FfiImageTarget,
+        format: String,
+        bytes: Vec<u8>,
+        saved_path: Option<String>,
+    );
     fn on_transfer(&self, update: FfiTransfer);
 }
 
@@ -338,12 +358,28 @@ impl CoreCallbacks for CallbackBridge {
             .icon_png
             .as_deref()
             .and_then(|value| STANDARD.decode(value).ok());
+        let images = notification
+            .images
+            .iter()
+            .filter_map(|image| {
+                STANDARD
+                    .decode(&image.data_base64)
+                    .ok()
+                    .map(|data| FfiNotificationImage {
+                        mime: image.mime.clone(),
+                        width: image.width,
+                        height: image.height,
+                        data,
+                    })
+            })
+            .collect();
         self.host.on_notification(
             notification.package,
             notification.app_name.unwrap_or_default(),
             notification.title,
             notification.body,
             icon,
+            images,
             notification.posted_ms,
         );
     }
@@ -418,7 +454,11 @@ impl AirLoomClient {
     }
 
     pub fn transfers(&self) -> Vec<FfiTransfer> {
-        self.core.transfers().into_iter().map(FfiTransfer::from).collect()
+        self.core
+            .transfers()
+            .into_iter()
+            .map(FfiTransfer::from)
+            .collect()
     }
 
     pub fn forget_peer(&self, node_id: String) -> Result<bool, FfiError> {
@@ -472,6 +512,7 @@ impl AirLoomClient {
         title: String,
         body: String,
         icon_png: Option<Vec<u8>>,
+        images: Vec<FfiNotificationImage>,
         posted_ms: u64,
     ) -> Result<bool, FfiError> {
         let notification = NotificationMsg {
@@ -481,6 +522,15 @@ impl AirLoomClient {
             posted_ms,
             app_name: (!app_name.is_empty()).then_some(app_name),
             icon_png: icon_png.map(|bytes| STANDARD.encode(bytes)),
+            images: images
+                .into_iter()
+                .map(|image| NotificationImage {
+                    mime: image.mime,
+                    width: image.width,
+                    height: image.height,
+                    data_base64: STANDARD.encode(image.data),
+                })
+                .collect(),
         };
         Ok(self.core.send_notification(&notification).await?)
     }
@@ -557,7 +607,9 @@ impl AirLoomClient {
         transfer_id: String,
         action: FfiTransferAction,
     ) -> Result<(), FfiError> {
-        self.core.control_transfer(&transfer_id, action.into()).await?;
+        self.core
+            .control_transfer(&transfer_id, action.into())
+            .await?;
         Ok(())
     }
 
