@@ -16,6 +16,12 @@ data class FeedItem(
     val source: String = "desktop", // phone | desktop
     /** Optional `data:image/...;base64,...` preview used by the image card. */
     val preview: String? = null,
+    /** Notification metadata: app label, package, small PNG data URL. */
+    val appName: String? = null,
+    val packageName: String? = null,
+    val icon: String? = null,
+    /** End-to-end latency from the sender's post time. */
+    val latencyMs: Long? = null,
 )
 
 /** Durable, bounded activity feed (kept small; the log ring buffer is separate). */
@@ -59,6 +65,10 @@ class FeedStore private constructor(context: Context) {
                     path = o.optString("path").takeIf { it.isNotEmpty() },
                     source = o.optString("source", "desktop"),
                     preview = o.optString("preview").takeIf { it.isNotEmpty() },
+                    appName = o.optString("appName").takeIf { it.isNotEmpty() },
+                    packageName = o.optString("packageName").takeIf { it.isNotEmpty() },
+                    icon = o.optString("icon").takeIf { it.isNotEmpty() },
+                    latencyMs = o.optLong("latencyMs").takeIf { it > 0 },
                 )
             }
         }.getOrDefault(mutableListOf())
@@ -77,6 +87,10 @@ class FeedStore private constructor(context: Context) {
                     item.path?.let { put("path", it) }
                     item.preview?.let { put("preview", it) }
                     put("source", item.source)
+                    item.appName?.let { put("appName", it) }
+                    item.packageName?.let { put("packageName", it) }
+                    item.icon?.let { put("icon", it) }
+                    item.latencyMs?.let { put("latencyMs", it) }
                 },
             )
         }

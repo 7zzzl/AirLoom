@@ -39,8 +39,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -64,11 +67,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -452,7 +458,7 @@ private fun FeedCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun NotificationFeedCard(
     item: FeedItem,
@@ -461,8 +467,10 @@ private fun NotificationFeedCard(
 ) {
     val context = LocalContext.current
     var menu by remember(item.id) { mutableStateOf(false) }
-    val (badgeBg, badgeFg) = appTint(item.title + " " + item.text.orEmpty())
+    var detail by remember(item.id) { mutableStateOf(false) }
+    val label = item.appName?.takeIf { it.isNotBlank() } ?: cleanNotificationTitle(item.title)
     val title = cleanNotificationTitle(item.title)
+    val (badgeBg, badgeFg) = appTint(label + " " + item.text.orEmpty())
 
     fun copyBody() {
         val body = item.text.orEmpty()
@@ -476,33 +484,20 @@ private fun NotificationFeedCard(
         Modifier
             .fillMaxWidth()
             .airCard()
-            .combinedClickable(onClick = { copyBody() }, onLongClick = { menu = true })
+            .combinedClickable(onClick = { detail = true }, onLongClick = { menu = true })
             .padding(14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(badgeBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Notifications,
-                    contentDescription = null,
-                    tint = badgeFg,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            AppIcon(item, fallbackBg = badgeBg, fallbackFg = badgeFg, fallbackSize = 42)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
-                        title,
+                        label,
                         color = AirInk,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -516,6 +511,18 @@ private fun NotificationFeedCard(
                             onDelete = { onRequestDelete(item) },
                         )
                     }
+                }
+                if (title.isNotBlank() && title != label) {
+                    Text(
+                        title,
+                        color = AirInk,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
                 }
                 if (!item.text.isNullOrBlank()) {
                     Text(
@@ -534,6 +541,121 @@ private fun NotificationFeedCard(
                     fontSize = 10.sp,
                     modifier = Modifier.padding(top = 7.dp),
                 )
+            }
+        }
+    }
+
+    if (detail) {
+        NotificationDetailSheet(
+            item = item,
+            label = label,
+            onDismiss = { detail = false },
+            onToast = onToast,
+        )
+    }
+}
+
+@Composable
+private fun AppIcon(
+    item: FeedItem,
+    fallbackBg: Color,
+    fallbackFg: Color,
+    fallbackSize: Int,
+) {
+    val bitmap = remember(item.icon) {
+        runCatching {
+            val raw = item.icon?.substringAfter("base64,", "")?.takeIf { it.isNotBlank() } ?: return@runCatching null
+            val bytes = Base64.decode(raw, Base64.NO_WRAP)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(fallbackSize.dp)
+                .clip(RoundedCornerShape(13.dp)),
+        )
+    } else {
+        Box(
+            Modifier
+                .size(fallbackSize.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(fallbackBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            val initial = (item.appName ?: item.title).trim().firstOrNull()?.toString() ?: "通"
+            Text(initial, color = fallbackFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationDetailSheet(
+    item: FeedItem,
+    label: String,
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val (badgeBg, badgeFg) = appTint(label + " " + item.text.orEmpty())
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = AirCard,
+        dragHandle = null,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(item, fallbackBg = badgeBg, fallbackFg = badgeFg, fallbackSize = 46)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(label, color = AirInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    val latency = item.latencyMs?.let { " · 延迟 ${it} ms" } ?: ""
+                    Text(
+                        "${sourceLabel(item)} · ${timeLabel(item.ts)}$latency",
+                        color = AirFaint,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            val title = cleanNotificationTitle(item.title)
+            if (title.isNotBlank() && title != label) {
+                Text(title, color = AirInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp)
+                Spacer(Modifier.height(8.dp))
+            }
+            SelectionContainer {
+                Text(
+                    item.text.orEmpty(),
+                    color = AirSub,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Button(
+                onClick = {
+                    copyText(context, item.text.orEmpty())
+                    onToast("通知内容已复制")
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AirCharcoal, contentColor = Color.White),
+            ) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("复制内容", fontSize = 14.sp)
             }
         }
     }

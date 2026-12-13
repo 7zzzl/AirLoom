@@ -7,6 +7,9 @@
 
 use std::sync::Arc;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+
 use crate::error::CoreError;
 use crate::node::{
     AirLoomCore, CoreCallbacks, CoreConfig, PeerSnapshot, RelaySetting, StatusSnapshot,
@@ -304,7 +307,15 @@ impl From<FfiTransferAction> for TransferAction {
 pub trait AirLoomCallbacks: Send + Sync {
     fn on_peer_state(&self, peer: Option<FfiPeer>);
     fn on_clipboard_text(&self, text: String);
-    fn on_notification(&self, package: String, title: String, body: String);
+    fn on_notification(
+        &self,
+        package: String,
+        app_name: String,
+        title: String,
+        body: String,
+        icon_png: Option<Vec<u8>>,
+        posted_ms: u64,
+    );
     fn on_image(&self, target: FfiImageTarget, format: String, bytes: Vec<u8>, saved_path: Option<String>);
     fn on_transfer(&self, update: FfiTransfer);
 }
@@ -323,10 +334,17 @@ impl CoreCallbacks for CallbackBridge {
     }
 
     fn on_notification(&self, notification: NotificationMsg) {
+        let icon = notification
+            .icon_png
+            .as_deref()
+            .and_then(|value| STANDARD.decode(value).ok());
         self.host.on_notification(
             notification.package,
+            notification.app_name.unwrap_or_default(),
             notification.title,
             notification.body,
+            icon,
+            notification.posted_ms,
         );
     }
 
@@ -450,14 +468,19 @@ impl AirLoomClient {
     pub async fn send_notification(
         &self,
         package_name: String,
+        app_name: String,
         title: String,
         body: String,
+        icon_png: Option<Vec<u8>>,
+        posted_ms: u64,
     ) -> Result<bool, FfiError> {
         let notification = NotificationMsg {
             package: package_name,
             title,
             body,
-            posted_ms: now_ms(),
+            posted_ms,
+            app_name: (!app_name.is_empty()).then_some(app_name),
+            icon_png: icon_png.map(|bytes| STANDARD.encode(bytes)),
         };
         Ok(self.core.send_notification(&notification).await?)
     }

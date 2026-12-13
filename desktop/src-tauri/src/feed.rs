@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FeedItem {
     pub id: String,
     pub ts: u64,
@@ -26,6 +26,18 @@ pub struct FeedItem {
     pub path: Option<String>,
     /// "peer" (received from phone) or "local".
     pub source: String,
+    /// App label for notification cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    /// Android package name (or a desktop app id) for grouping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// Small app icon as a PNG data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// End-to-end latency from the sender's post time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
     /// Original pixel size for image cards (0 when unknown).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub width: u32,
@@ -80,6 +92,12 @@ pub fn preview_data_url(bytes: &[u8]) -> Option<String> {
 
 pub fn image_data_url(bytes: &[u8], mime: &str) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+}
+
+/// Turns the base64 icon carried by a notification into a displayable data URL.
+pub fn icon_data_url(encoded: &str) -> Option<String> {
+    let bytes = STANDARD.decode(encoded).ok()?;
+    (!bytes.is_empty()).then(|| image_data_url(&bytes, "image/png"))
 }
 
 pub fn push(app: &AppHandle, item: FeedItem) {

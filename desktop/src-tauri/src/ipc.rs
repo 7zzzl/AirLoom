@@ -140,6 +140,7 @@ async fn send_image(app: &AppHandle, path: &str) -> bool {
                     width: dims.map(|value| value.0).unwrap_or(0),
                     height: dims.map(|value| value.1).unwrap_or(0),
                     raw: Some(bytes),
+                    ..Default::default()
                 },
             );
             toast(app, "success", "图片已发送到手机剪贴板");

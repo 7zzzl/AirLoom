@@ -503,10 +503,8 @@ function detectCode(text) {
 }
 
 function appInfo(item) {
-  const raw = String(item.title || "通知");
-  const parts = raw.split(" · ");
-  const pkg = parts.length > 1 && parts[parts.length - 1].includes(".") ? parts.pop() : "";
-  const name = parts.join(" · ") || "通知";
+  const name = String(item.app_name || item.title || "通知").split(" · ")[0] || "通知";
+  const pkg = String(item.package || "");
   const key = `${name} ${pkg}`.toLowerCase();
   if (/微信|wechat|com\.tencent\.mm/.test(key)) return { name, glyph: "微", tone: "green" };
   if (/短信|信息|sms|messaging/.test(key)) return { name, glyph: "信", tone: "blue" };
@@ -515,8 +513,8 @@ function appInfo(item) {
   return { name, glyph, tone: "gray" };
 }
 
-function feedMeta(item) {
-  return `<div class="feed-meta"><span class="feed-source">${item.source === "peer" ? "手机" : "本机"}</span><span>${formatTime(item.ts)}</span></div>`;
+function feedMeta(item, prefix = "") {
+  return `<div class="feed-meta">${prefix}<span class="feed-source">${item.source === "peer" ? "手机" : "电脑"}</span><span>${formatTime(item.ts)}</span></div>`;
 }
 
 function floatActions(item, extra = "") {
@@ -525,6 +523,23 @@ function floatActions(item, extra = "") {
     ${extra}
     <button class="float-icon danger" data-act="dismiss" data-id="${esc(item.id)}" title="移除">${ICON.x}</button>
   </div>`;
+}
+
+function openFeedDetail(item) {
+  const app = appInfo(item);
+  const icon = $("detail-icon");
+  icon.innerHTML = item.icon
+    ? `<img alt="" src="${item.icon}" />`
+    : `<span class="app-badge ${app.tone}">${esc(app.glyph)}</span>`;
+  $("detail-app").textContent = app.name;
+  const source = item.source === "peer" ? "手机" : "电脑";
+  const latency = item.latency_ms ? ` · 延迟 ${item.latency_ms} ms` : "";
+  $("detail-meta").textContent = `${source} · ${formatTime(item.ts)}${latency}`;
+  $("detail-title").textContent = item.title && item.title !== "通知" ? item.title : app.name;
+  $("detail-body").textContent = item.text || "";
+  $("detail-copy").onclick = () => copyFeed(item.id, null);
+  $("detail-close").onclick = () => $("feed-detail-modal").classList.add("hidden");
+  $("feed-detail-modal").classList.remove("hidden");
 }
 
 async function copyFeed(id, button) {
@@ -582,12 +597,15 @@ function renderFeed() {
 
       if (isNotification) {
         const app = appInfo(item);
+        const icon = item.icon
+          ? `<div class="app-icon"><img alt="" src="${item.icon}" /></div>`
+          : `<div class="app-badge ${app.tone}">${esc(app.glyph)}</div>`;
         return `<article class="feed-card notification-card" data-id="${esc(item.id)}">
           ${floatActions(item)}
-          <div class="app-badge ${app.tone}">${esc(app.glyph)}</div>
+          ${icon}
           <div class="notification-main">
-            ${feedMeta(item)}
-            <div class="feed-title">${esc(app.name)}</div>
+            ${feedMeta(item, `<span class="app-name">${esc(app.name)}</span>`)}
+            <div class="feed-title">${esc(item.title || app.name)}</div>
             <div class="feed-text short">${esc(text)}</div>
           </div>
         </article>`;
@@ -651,6 +669,10 @@ function renderFeed() {
           state.dismissed.add(id);
           renderFeed();
         }
+        return;
+      }
+      if (item.kind === "notification") {
+        openFeedDetail(item);
         return;
       }
       if (item.kind === "file" && item.path) {
@@ -1033,6 +1055,13 @@ function bindUi() {
   });
 
   $("save-settings").addEventListener("click", saveSettings);
+
+  $("feed-detail-modal").addEventListener("click", (event) => {
+    if (event.target === $("feed-detail-modal")) $("feed-detail-modal").classList.add("hidden");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") $("feed-detail-modal").classList.add("hidden");
+  });
 
   $("export-logs").addEventListener("click", async () => {
     try {

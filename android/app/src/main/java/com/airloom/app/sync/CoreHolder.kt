@@ -87,15 +87,35 @@ object CoreHolder {
             }
         }
 
-        override fun onNotification(packageName: String, title: String, body: String) {
+        override fun onNotification(
+            packageName: String,
+            appName: String,
+            title: String,
+            body: String,
+            iconPng: ByteArray?,
+            postedMs: ULong,
+        ) {
             scope.launch {
-                NotificationHelper.postRemote(appContext, packageName, title, body)
+                val label = appName.ifBlank { packageName }
+                NotificationHelper.postRemote(appContext, packageName, title.ifBlank { label }, body)
+                val icon = iconPng?.takeIf { it.isNotEmpty() }?.let {
+                    "data:image/png;base64," + android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)
+                }
+                val latency = if (postedMs > 0uL) {
+                    (System.currentTimeMillis() - postedMs.toLong()).coerceAtLeast(0)
+                } else {
+                    null
+                }
                 addFeed(
                     FeedItem(
                         kind = "notification",
-                        title = title.ifBlank { packageName },
+                        title = title.ifBlank { label },
                         text = body,
                         source = "desktop",
+                        appName = label,
+                        packageName = packageName,
+                        icon = icon,
+                        latencyMs = latency,
                     ),
                 )
             }

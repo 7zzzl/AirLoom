@@ -226,6 +226,7 @@ mod tests {
             title: "Title".into(),
             body: "Body".into(),
             posted_ms: 0,
+            ..Default::default()
         };
         let b = NotificationMsg {
             posted_ms: 999,

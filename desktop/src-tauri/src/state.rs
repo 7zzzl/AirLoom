@@ -241,6 +241,7 @@ pub fn on_local_clipboard_changed(app: AppHandle) {
                         width: 0,
                         height: 0,
                         raw: None,
+                        ..Default::default()
                     },
                     ClipContent::Image { png, .. } => {
                         let dims = feed::image_dims(&png);
@@ -256,6 +257,7 @@ pub fn on_local_clipboard_changed(app: AppHandle) {
                             width: dims.map(|value| value.0).unwrap_or(0),
                             height: dims.map(|value| value.1).unwrap_or(0),
                             raw: Some(png),
+                            ..Default::default()
                         }
                     }
                 };
@@ -296,34 +298,44 @@ impl CoreCallbacks for DesktopCallbacks {
                 width: 0,
                 height: 0,
                 raw: None,
+                ..Default::default()
             },
         );
     }
 
     fn on_notification(&self, notification: NotificationMsg) {
         let state = self.app.state::<AppState>();
+        let app_name = notification
+            .app_name
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| notification.package.clone());
+        let icon = notification
+            .icon_png
+            .as_deref()
+            .and_then(feed::icon_data_url);
+        let latency_ms = (notification.posted_ms > 0)
+            .then(|| feed::now_ms().saturating_sub(notification.posted_ms));
         feed::push(
             &self.app,
             FeedItem {
                 id: feed::new_id(),
                 ts: feed::now_ms(),
                 kind: "notification".into(),
-                title: format!(
-                    "{} · {}",
-                    if notification.title.is_empty() {
-                        "通知"
-                    } else {
-                        &notification.title
-                    },
-                    notification.package
-                ),
+                title: if notification.title.is_empty() {
+                    "通知".into()
+                } else {
+                    notification.title.clone()
+                },
                 text: Some(notification.body.clone()),
                 preview: None,
                 path: None,
                 source: "peer".into(),
-                width: 0,
-                height: 0,
-                raw: None,
+                app_name: Some(app_name),
+                package: Some(notification.package.clone()),
+                icon,
+                latency_ms,
+                ..Default::default()
             },
         );
         if state.settings().receive_notifications {
@@ -352,6 +364,7 @@ impl CoreCallbacks for DesktopCallbacks {
             width: dims.map(|value| value.0).unwrap_or(0),
             height: dims.map(|value| value.1).unwrap_or(0),
             raw: Some(bytes.clone()),
+            ..Default::default()
         };
         match target {
             ImageTarget::Clipboard => {
@@ -410,6 +423,7 @@ impl CoreCallbacks for DesktopCallbacks {
                     width: 0,
                     height: 0,
                     raw: None,
+                    ..Default::default()
                 },
             );
         }

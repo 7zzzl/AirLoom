@@ -34,6 +34,11 @@ class AppSettings private constructor(context: Context) {
         get() = prefs.getStringSet("notify_whitelist", DEFAULT_WHITELIST) ?: DEFAULT_WHITELIST
         set(value) = prefs.edit().putStringSet("notify_whitelist", value).apply()
 
+    /** Forward every app after noise filtering; the whitelist only applies when off. */
+    var notifyAllApps: Boolean
+        get() = prefs.getBoolean("notify_all_apps", true)
+        set(value) = prefs.edit().putBoolean("notify_all_apps", value).apply()
+
     var confirmMobileData: Boolean
         get() = prefs.getBoolean("confirm_mobile", true)
         set(value) = prefs.edit().putBoolean("confirm_mobile", value).apply()

@@ -214,6 +214,7 @@ async fn clipboard_and_notification_dedup_across_nodes() {
         title: "Tom".to_string(),
         body: "see you at 8".to_string(),
         posted_ms: 0,
+        ..Default::default()
     };
     assert!(b.send_notification(&notification).await.unwrap());
     assert!(

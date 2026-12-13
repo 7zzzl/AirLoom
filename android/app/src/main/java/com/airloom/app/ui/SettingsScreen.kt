@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -64,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.airloom.app.data.AppSettings
 import com.airloom.app.data.ClipboardMode
+import com.airloom.app.data.NotifyDiagStore
 import com.airloom.app.BuildConfig
 import com.airloom.app.sync.ClipboardBridge
 import com.airloom.app.sync.CoreHolder
@@ -101,7 +103,10 @@ fun SettingsScreen(
     var clipboardEnabled by remember { mutableStateOf(settings.clipboardEnabled) }
     var clipboardMode by remember { mutableStateOf(settings.clipboardMode) }
     var notificationForward by remember { mutableStateOf(settings.notificationForward) }
+    var notifyAllApps by remember { mutableStateOf(settings.notifyAllApps) }
     var whitelist by remember { mutableStateOf(settings.notifyWhitelist) }
+    var diagVersion by remember { mutableStateOf(0) }
+    val diagnostics = remember(diagVersion) { NotifyDiagStore.list(context) }
     var confirmMobile by remember { mutableStateOf(settings.confirmMobileData) }
     var galleryRefresh by remember { mutableStateOf(settings.galleryRefresh) }
     var downloadRoot by remember { mutableStateOf(settings.downloadRoot) }
@@ -226,12 +231,20 @@ fun SettingsScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("转发手机通知到电脑", color = Ink, fontSize = 14.sp)
-                            Text("2 秒去重 · 单应用每秒最多 2 条", color = Muted, fontSize = 11.sp)
+                            Text("已过滤常驻/进度/分组摘要，不再丢普通通知", color = Muted, fontSize = 11.sp)
                         }
                         Switch(checked = notificationForward, onCheckedChange = {
                             notificationForward = it
                             settings.notificationForward = it
                         }, colors = airSwitchColors())
+                    }
+                    SettingSwitchRow(
+                        "转发所有应用",
+                        "关闭后仅转发下面白名单中的应用",
+                        notifyAllApps,
+                    ) {
+                        notifyAllApps = it
+                        settings.notifyAllApps = it
                     }
                     Row(
                         Modifier.fillMaxWidth().clickable { showAppPicker = true }.padding(vertical = 10.dp),
@@ -239,9 +252,45 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("转发白名单", color = Ink, fontSize = 13.sp)
-                            Text("已选 ${whitelist.size} 个应用", color = Muted, fontSize = 11.sp)
+                            Text(
+                                if (notifyAllApps) "已选 ${whitelist.size} 个应用（当前未生效）" else "已选 ${whitelist.size} 个应用",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
                         }
                         Text("管理", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            item {
+                SectionCard("通知诊断") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (diagnostics.isEmpty()) "最近没有被过滤的通知" else "最近 ${diagnostics.size} 条被过滤",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { diagVersion++ }) { Text("刷新", fontSize = 12.sp) }
+                        if (diagnostics.isNotEmpty()) {
+                            TextButton(onClick = {
+                                NotifyDiagStore.clear(context)
+                                diagVersion++
+                            }) { Text("清空", fontSize = 12.sp) }
+                        }
+                    }
+                    diagnostics.take(15).forEach { entry ->
+                        Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(entry.appName, color = Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(8.dp))
+                                Text(entry.reason, color = AirDanger, fontSize = 10.5.sp)
+                            }
+                            if (entry.title.isNotBlank()) {
+                                Text(entry.title, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(entry.packageName, color = Faint, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
+                        }
                     }
                 }
             }

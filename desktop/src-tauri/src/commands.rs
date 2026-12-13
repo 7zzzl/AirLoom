@@ -357,6 +357,7 @@ pub async fn copy_remote_image(
             width: dims.map(|value| value.0).unwrap_or(0),
             height: dims.map(|value| value.1).unwrap_or(0),
             raw: Some(png),
+            ..Default::default()
         },
     );
     toast(&app, "success", "原图已复制到剪贴板");

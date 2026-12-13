@@ -315,12 +315,18 @@ pub struct ClipboardTextMsg {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct NotificationMsg {
     pub package: String,
     pub title: String,
     pub body: String,
     pub posted_ms: u64,
+    /// Human-readable application label, when the sender knows it.
+    #[serde(default)]
+    pub app_name: Option<String>,
+    /// Optional base64-encoded PNG app icon (small, already scaled by sender).
+    #[serde(default)]
+    pub icon_png: Option<String>,
 }
 
 impl NotificationMsg {
