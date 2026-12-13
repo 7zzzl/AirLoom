@@ -149,7 +149,10 @@ AirLoom/
 - Wi‑Fi Direct 协商：
   - 主机侧生成一次性 `ssid`、随机 `passphrase`、`host_ip`、`port`、`token`、`expires_ms`，经 BLE 加密链路下发；
   - 手机侧用 `WifiP2pConfig.Builder` 免扫描直连；所有高速 Socket 必须显式绑定到该直连 `Network`（`Network.getSocketFactory()` / `bindSocket()`），严禁回落到 5G；
-  - 手机侧连接后先做 token 探针，成功才上报 `WifiDirectReady`；失败上报原因并回落。
+  - 手机侧连接后先做 token 探针，成功才上报 `WifiDirectReady`；失败上报原因并回落；
+  - **WFD 数据面**：token 校验通过后，双方把同一条 TCP Socket 持续交给 `WfdConnection`；帧格式为 `AWF1` 头 + ChaCha20‑Poly1305，密钥由 BLE 会话密钥派生，`stream_id` 复用现有双向流语义，直接承载 `0x02 Data`（文件分块、目录/缩略图、原图、带图通知），不再经过 iroh；
+  - 文件/目录/缩略图/原图/带图通知统一走 `data_conn()`：WFD 已就绪则直接用；否则在 BLE 已连接时等待最多 **3 秒**，超时或失败回落 iroh；传输中途 WFD 断开时，已确认的 1 MB 分块按 transfer id 在 iroh 上续传，不重传整文件；
+  - WFD 空闲 30 秒、收到关闭指令或 BLE 断开时关闭 Socket、停止热点并释放网卡；手机侧收到 `WifiDirectOffer` 后若正在传输则复用现有通道，避免重复建链。
 - 能力要求：基于 NodeID 识别对端；扫码配对载荷含可选地址与中继；持久化信任列表并拒绝未授权连接；支持自定义 iroh-relay；上报 `局域网/蓝牙/Wi‑Fi Direct/远程 P2P` 与在线/待命状态。
 
 ### 4.3 双流二进制协议（protocol/）
@@ -188,12 +191,14 @@ AirLoom/
 - Windows：
   - 使用 WinRT `GattServiceProvider` + `BluetoothLEAdvertisementPublisher` 注册固定 Service UUID、可写特征与 Notify 特征；免系统配对，广播只带已配对设备可识别的加密短标识，不含明文设备名；
   - 启动前检查 `BluetoothAdapter.IsPeripheralRoleSupported()`；硬件不支持或蓝牙关闭时静默降级到 iroh 并写诊断，不弹错误；
-  - 使用 `WiFiDirectAdvertisementPublisher` 的 LegacySettings 按需开热点，随机高强度密码，TCP 端口仅接受带一次性 token 的连接；空闲 30 秒或收到关闭指令立即释放。
+  - 使用 `WiFiDirectAdvertisementPublisher` 的 LegacySettings 按需开热点，随机高强度密码，TCP 端口仅接受带一次性 token 的连接；token 通过后回 `AIRLOOM-WFD/1` 问候，并把 Socket 读写桥接到 `WfdConnection`；空闲 30 秒或收到关闭指令立即释放；
+  - 主机不因 WFD AP 已启动就上报“就绪”，只有 token 校验并完成 `wfd_attach` 后才置为 `WifiDirect` 通道。
 - Android：
   - 权限：`BLUETOOTH_SCAN`、`BLUETOOTH_CONNECT`（均 `neverForLocation`），Android 13+ `NEARBY_WIFI_DEVICES`（`neverForLocation`）；**不申请定位权限**；
   - 前台服务类型：`dataSync|connectedDevice`；首次启动组合类型因权限尚未授予被拒时，临时回退 `dataSync`，权限授予后恢复组合类型；
   - BLE 客户端按 Service UUID 静默扫描，校验广播短标识，连接后请求 MTU 517、开启 Notify，断开后指数退避；
-  - Wi‑Fi Direct 使用 `WifiP2pConfig.Builder().setNetworkName().setPassphrase()`；连接后必须绑定直连 `Network` 的 Socket，防止移动数据偷跑。
+  - Wi‑Fi Direct 使用 `WifiP2pConfig.Builder().setNetworkName().setPassphrase()`；连接后必须绑定直连 `Network` 的 Socket，防止移动数据偷跑；
+  - token 校验通过后 Socket 常驻：读线程把加密封装帧交给 `wfd_receive`，`on_wfd_chunk` 写回 Socket；30 秒无收发才关闭 Socket 并 `removeGroup`，传输中断立即 `wfd_detach` 并让 core 回落 iroh。
 - 双端都**不得**在主界面或设置页增加蓝牙开关、直连开关或设备扫描列表；状态只通过顶部悬浮岛通道标签体现。
 
 ---

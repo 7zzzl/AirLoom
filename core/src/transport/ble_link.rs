@@ -70,6 +70,11 @@ impl BleLink {
         self.key.is_some()
     }
 
+    /// Authenticated session key, used to derive the WFD tunnel keys.
+    pub fn session_key(&self) -> Option<[u8; 32]> {
+        self.key
+    }
+
     /// Builds the client hello for a known trusted peer.
     pub fn hello(&mut self, peer: EndpointId) -> Result<Vec<Vec<u8>>> {
         let key = derive_key(&self.secret, &self.local, &peer)?;

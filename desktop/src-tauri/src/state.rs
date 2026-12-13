@@ -448,6 +448,16 @@ impl CoreCallbacks for DesktopCallbacks {
         }
     }
 
+    fn on_wfd_chunk(&self, data: Vec<u8>) {
+        if !crate::nearby::send_wfd_chunk(&data) {
+            crate::nearby::note("warn", "WFD chunk dropped: socket not attached");
+        }
+    }
+
+    fn on_wifi_direct_prepare(&self) {
+        crate::nearby::prepare_from_peer(&self.app);
+    }
+
     fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
         crate::nearby::note(
             "debug",

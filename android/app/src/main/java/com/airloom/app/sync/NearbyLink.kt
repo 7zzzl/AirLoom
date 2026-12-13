@@ -20,6 +20,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pInfo
@@ -40,6 +41,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.airloom_core.FfiWifiDirectOffer
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.UUID
@@ -68,19 +70,22 @@ object NearbyLink {
     private var scanJob: Job? = null
     private var scanTimeout: Job? = null
     private var activeScan: ScanCallback? = null
-    private var gatt: BluetoothGatt? = null
-    private var writeChar: BluetoothGattCharacteristic? = null
-    private var connectedDevice: BluetoothDevice? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var writeChar: BluetoothGattCharacteristic? = null
+    @Volatile private var connectedDevice: BluetoothDevice? = null
     private var mtu = 23
     private val writeQueue = ArrayDeque<ByteArray>()
-    private var writing = false
-    private var backoffMs = 2_000L
+    @Volatile private var writing = false
 
     private var p2p: WifiP2pManager? = null
     private var p2pChannel: WifiP2pManager.Channel? = null
     private var p2pReceiver: BroadcastReceiver? = null
     private var pendingOffer: FfiWifiDirectOffer? = null
     private var pendingTimeout: Job? = null
+    @Volatile private var wfdSocket: Socket? = null
+    private var wfdJob: Job? = null
+    private var wfdIdle: Job? = null
+    @Volatile private var wfdSsid: String? = null
 
     fun start(context: Context, scope: CoroutineScope) {
         appContext = context.applicationContext
@@ -118,7 +123,6 @@ object NearbyLink {
         val context = appContext ?: return
         if (!hasBluetoothPermission(context)) return
         CoreHolder.clientOrNull()?.prepareHighSpeedChannel()
-        sendControl("""{"t":"prepare"}""")
     }
 
     @SuppressLint("MissingPermission")
@@ -175,7 +179,7 @@ object NearbyLink {
         if (serviceData == null || serviceData.size < 8) return
         val badge = serviceData.copyOf(8)
         val expected = expectedBadge()
-        if (badge == null || expected == null || !badge.contentEquals(expected)) {
+        if (expected == null || !badge.contentEquals(expected)) {
             Log.i(TAG, "ignoring AirLoom host without a matching paired badge")
             return
         }
@@ -194,15 +198,10 @@ object NearbyLink {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                backoffMs = 2_000L
                 gatt.requestMtu(TARGET_MTU)
             } else {
-                runCatching { gatt.close() }
-                if (this@NearbyLink.gatt === gatt) this@NearbyLink.gatt = null
-                writeChar = null
-                connectedDevice = null
-                writeQueue.clear()
-                writing = false
+                abandonGatt(gatt)
+                closeWfd("BLE disconnected", true, releaseGroup = true)
                 CoreHolder.clientOrNull()?.nearbyDetach()
             }
         }
@@ -215,8 +214,18 @@ object NearbyLink {
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            val service = gatt.getService(SERVICE_UUID) ?: return
-            val characteristic = service.getCharacteristic(WRITE_UUID) ?: return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "service discovery failed: $status")
+                abandonGatt(gatt)
+                return
+            }
+            val service = gatt.getService(SERVICE_UUID)
+            val characteristic = service?.getCharacteristic(WRITE_UUID)
+            if (characteristic == null) {
+                Log.w(TAG, "AirLoom GATT service or characteristic missing")
+                abandonGatt(gatt)
+                return
+            }
             writeChar = characteristic
             gatt.setCharacteristicNotification(characteristic, true)
             val descriptor = characteristic.getDescriptor(CCCD_UUID)
@@ -253,6 +262,16 @@ object NearbyLink {
             drainWrites()
         }
 
+        @Deprecated("Deprecated in Java")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            val value = characteristic.value ?: return
+            CoreHolder.clientOrNull()?.nearbyReceive(value)
+        }
+
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
@@ -260,6 +279,20 @@ object NearbyLink {
         ) {
             CoreHolder.clientOrNull()?.nearbyReceive(value)
         }
+    }
+
+    /** Drops a half-open GATT connection so the scan loop can retry. */
+    @SuppressLint("MissingPermission")
+    private fun abandonGatt(target: BluetoothGatt) {
+        runCatching {
+            target.disconnect()
+            target.close()
+        }
+        if (gatt === target) gatt = null
+        if (connectedDevice?.address == target.device.address) connectedDevice = null
+        writeChar = null
+        writeQueue.clear()
+        writing = false
     }
 
     /** Called by the core callback after it encrypts one fragment. */
@@ -298,14 +331,6 @@ object NearbyLink {
         }
     }
 
-    private fun sendControl(json: String) {
-        // Control requests are tiny; send them through the encrypted link by
-        // asking the core to route a clipboard-sized text frame.
-        val text = json
-        if (!text.contains("\"t\":\"prepare\"")) return
-        NearbyControl.pending()
-    }
-
     /** BLE offer for the host's on-demand access point. */
     fun onWifiDirectOffer(offer: FfiWifiDirectOffer) {
         if (Build.VERSION.SDK_INT < 29) {
@@ -317,6 +342,13 @@ object NearbyLink {
             return
         }
         main.post {
+            if (wfdSocket?.isConnected == true && wfdSsid == offer.ssid) {
+                // The host republished the same access point while a transfer
+                // is running; keep the authenticated socket instead of
+                // tearing the group down and reconnecting.
+                touchWfd()
+                return@post
+            }
             pendingOffer = offer
             connectWifiDirect(offer)
         }
@@ -413,55 +445,148 @@ object NearbyLink {
     }
 
     /**
-     * Bind a probe socket to the direct network before reporting the channel
-     * ready. This both proves reachability and exercises the exact binding the
-     * file path uses (so files can never leak onto mobile data).
+     * Authenticates the direct socket, then hands it to the core as the
+     * encrypted Data transport. The socket is bound to the Wi-Fi Direct
+     * [Network] for its whole lifetime, so payload can never fall back to 5G.
      */
     private fun verifyDataLink(offer: FfiWifiDirectOffer) {
         val context = appContext ?: return
+        val client = CoreHolder.clientOrNull() ?: return
         scope?.launch(Dispatchers.IO) {
-            val network = findDirectNetwork(context, offer.ssid)
+            closeWfd("replaced", false)
+            val network = findDirectNetwork(context, offer)
             if (network == null) {
-                CoreHolder.clientOrNull()?.setWifiDirectFailed("no direct network")
+                client.setWifiDirectFailed("no direct network")
+                closeWfd("no direct network", false, releaseGroup = true)
                 return@launch
             }
             runCatching {
                 val socket = network.socketFactory.createSocket()
-                socket.connect(
-                    InetSocketAddress(offer.hostIp, offer.port.toInt()),
-                    3_000,
-                )
+                socket.connect(InetSocketAddress(offer.hostIp, offer.port.toInt()), 3_000)
                 socket.soTimeout = 3_000
                 socket.getOutputStream().write(offer.token.toByteArray())
-                val line = socket.getInputStream().bufferedReader().readLine()
-                socket.close()
-                check(line == "AIRLOOM-WFD/1") { "unexpected greeting" }
-                CoreHolder.clientOrNull()?.setWifiDirectReady()
-                Log.i(TAG, "Wi-Fi Direct data link ready on $network")
+                // Read the greeting one byte at a time: a BufferedReader could
+                // swallow the first tunnel frame that follows the newline.
+                val input = socket.getInputStream()
+                val greeting = StringBuilder()
+                while (greeting.length < 32) {
+                    val next = input.read()
+                    if (next < 0) break
+                    greeting.append(next.toChar())
+                    if (next == '\n'.code) break
+                }
+                check(greeting.trim() == "AIRLOOM-WFD/1") { "unexpected greeting" }
+                socket.soTimeout = 0
+                wfdSocket = socket
+                wfdSsid = offer.ssid
+                client.wfdAttach(offer.token, false)
+                touchWfd()
+                Log.i(TAG, "Wi-Fi Direct data tunnel ready on $network")
+                startWfdReader(socket, client)
             }.onFailure {
-                CoreHolder.clientOrNull()?.setWifiDirectFailed("data link: ${it.message}")
+                closeWfd("data link: ${it.message}", true, releaseGroup = true)
             }
         }
     }
 
-    private fun findDirectNetwork(context: Context, ssid: String): Network? {
+    private fun startWfdReader(socket: Socket, client: uniffi.airloom_core.AirLoomClient) {
+        wfdJob = scope?.launch(Dispatchers.IO) {
+            try {
+                val input = socket.getInputStream()
+                val buf = ByteArray(64 * 1024)
+                while (isActive) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    touchWfd()
+                    client.wfdReceive(buf.copyOf(n))
+                }
+            } catch (err: Exception) {
+                Log.i(TAG, "Wi-Fi Direct read ended: ${err.message}")
+            } finally {
+                closeWfd("socket closed", true, socket, releaseGroup = true)
+            }
+        }
+    }
+
+    /** Core -> phone encrypted WFD frame. Called on the core callback thread. */
+    fun onWfdChunk(data: ByteArray) {
+        val socket = wfdSocket ?: return
+        runCatching {
+            synchronized(socket) {
+                socket.getOutputStream().write(data)
+                socket.getOutputStream().flush()
+            }
+            touchWfd()
+        }.onFailure {
+            closeWfd("write: ${it.message}", true, socket, releaseGroup = true)
+        }
+    }
+
+    private fun touchWfd() {
+        wfdIdle?.cancel()
+        wfdIdle = scope?.launch(Dispatchers.IO) {
+            delay(30_000)
+            if (wfdSocket != null) {
+                Log.i(TAG, "Wi-Fi Direct idle for 30s, releasing")
+                closeWfd("idle timeout", true, releaseGroup = true)
+            }
+        }
+    }
+
+    private fun closeWfd(
+        reason: String,
+        failed: Boolean,
+        only: Socket? = null,
+        releaseGroup: Boolean = false,
+    ) {
+        if (only != null && wfdSocket !== only) return
+        wfdIdle?.cancel()
+        wfdIdle = null
+        wfdJob?.cancel()
+        wfdJob = null
+        val socket = wfdSocket
+        wfdSocket = null
+        wfdSsid = null
+        runCatching { socket?.close() }
+        CoreHolder.clientOrNull()?.wfdDetach()
+        if (failed) {
+            CoreHolder.clientOrNull()?.setWifiDirectFailed(reason)
+        }
+        if (releaseGroup) {
+            runCatching {
+                val manager = p2p ?: return@runCatching
+                val channel = p2pChannel ?: return@runCatching
+                manager.removeGroup(channel, null)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findDirectNetwork(context: Context, offer: FfiWifiDirectOffer): Network? {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
         val candidates = cm.allNetworks.toList()
+        // SSID is location-sensitive and may be redacted with
+        // neverForLocation, so fall through to the group-owner address that is
+        // already in the offer. Never use the active mobile network: a match
+        // must be the p2p interface or the offer's host address.
         return candidates.firstOrNull { network ->
-            val caps = cm.getNetworkCapabilities(network) ?: return@firstOrNull false
-            val info = caps.transportInfo as? WifiInfo ?: return@firstOrNull false
-            val name = info.ssid?.trim('"') ?: ""
-            name == ssid || name.contains(ssid)
-        } ?: cm.activeNetwork
+            val info = cm.getNetworkCapabilities(network)?.transportInfo as? WifiInfo
+            val name = info?.ssid?.trim('"') ?: ""
+            name == offer.ssid || (name.isNotEmpty() && name.contains(offer.ssid))
+        } ?: candidates.firstOrNull { network ->
+            val link = cm.getLinkProperties(network) ?: return@firstOrNull false
+            link.interfaceName?.startsWith("p2p") == true ||
+                link.linkAddresses.any { it.address.hostAddress == offer.hostIp } ||
+                link.routes.any { it.gateway?.hostAddress == offer.hostIp }
+        }
     }
 
     private fun disconnectWifiDirect() {
         unregisterP2pReceiver()
         pendingTimeout?.cancel()
         pendingOffer = null
-        val manager = p2p ?: return
-        val channel = p2pChannel ?: return
-        runCatching { manager.removeGroup(channel, null) }
+        closeWfd("stopped", false, releaseGroup = true)
     }
 
     private fun hasBluetoothPermission(context: Context): Boolean {
@@ -479,13 +604,5 @@ object NearbyLink {
             context,
             Manifest.permission.NEARBY_WIFI_DEVICES,
         ) == PackageManager.PERMISSION_GRANTED
-    }
-}
-
-/** Placeholder hook used before control frames are wired through the core. */
-private object NearbyControl {
-    fun pending() {
-        // Control frames (prepare/offer) are already carried by the core's
-        // encrypted BLE link; UI prepare is best-effort.
     }
 }

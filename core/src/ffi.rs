@@ -386,6 +386,10 @@ pub trait AirLoomCallbacks: Send + Sync {
     fn on_transfer(&self, update: FfiTransfer);
     /// Opaque GATT packet the phone must write to the host's write UUID.
     fn on_nearby_chunk(&self, data: Vec<u8>);
+    /// Opaque bytes the platform must write to the authenticated WFD socket.
+    fn on_wfd_chunk(&self, data: Vec<u8>);
+    /// The peer asked this host to start its on-demand access point.
+    fn on_wifi_direct_prepare(&self);
     /// Wi-Fi Direct credentials arrived over BLE.
     fn on_wifi_direct_offer(&self, offer: FfiWifiDirectOffer);
 }
@@ -454,6 +458,14 @@ impl CoreCallbacks for CallbackBridge {
 
     fn on_nearby_chunk(&self, data: Vec<u8>) {
         self.host.on_nearby_chunk(data);
+    }
+
+    fn on_wfd_chunk(&self, data: Vec<u8>) {
+        self.host.on_wfd_chunk(data);
+    }
+
+    fn on_wifi_direct_prepare(&self) {
+        self.host.on_wifi_direct_prepare();
     }
 
     fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
@@ -601,6 +613,26 @@ impl AirLoomClient {
 
     pub fn nearby_send_offer(&self, offer: FfiWifiDirectOffer) -> bool {
         self.core.nearby_send_offer(&offer.into())
+    }
+
+    /// Attach the authenticated WFD TCP tunnel. `host` is true on Windows.
+    pub fn wfd_attach(&self, token: String, host: bool) -> Result<(), FfiError> {
+        self.core.wfd_attach(&token, host)?;
+        Ok(())
+    }
+
+    /// Feed bytes read from the WFD TCP socket.
+    pub fn wfd_receive(&self, data: Vec<u8>) -> Result<(), FfiError> {
+        self.core.wfd_receive(data)?;
+        Ok(())
+    }
+
+    pub fn wfd_detach(&self) {
+        self.core.wfd_detach();
+    }
+
+    pub fn wfd_active(&self) -> bool {
+        self.core.wfd_is_active()
     }
 }
 

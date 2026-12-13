@@ -35,7 +35,7 @@ use crate::transport::iroh::{
 };
 use crate::transport::{
     BiStream, BleLink, ChannelKind, ConnectionHandle, NearbyRoute, NodeId, RouterAction,
-    RouterEvent, SmartRouter, Transport, WifiDirectOffer,
+    RouterEvent, SmartRouter, Transport, WfdConnection, WfdRole, WifiDirectOffer,
 };
 use crate::{log_debug, log_info, log_warn};
 
@@ -183,6 +183,10 @@ pub trait CoreCallbacks: Send + Sync {
     /// One GATT packet to write to the phone. Hosts ignore this when no BLE
     /// peripheral/central is active.
     fn on_nearby_chunk(&self, _data: Vec<u8>) {}
+
+    fn on_wfd_chunk(&self, _data: Vec<u8>) {}
+    /// A peer asked this host to warm the high-speed channel.
+    fn on_wifi_direct_prepare(&self) {}
     /// Android receives the host's ephemeral Wi-Fi Direct offer here.
     fn on_wifi_direct_offer(&self, _offer: WifiDirectOffer) {}
 }
@@ -222,9 +226,13 @@ pub struct AirLoomCore {
     nearby: Mutex<SmartRouter>,
     nearby_offer: Mutex<Option<WifiDirectOffer>>,
     nearby_link: Mutex<Option<BleLink>>,
+    wfd_conn: Mutex<Option<Arc<WfdConnection>>>,
     identity_secret: [u8; 32],
     callbacks: Mutex<Option<Arc<dyn CoreCallbacks>>>,
     shutdown: AtomicBool,
+    /// Runtime captured at start: platform callbacks (WFD TCP threads) call
+    /// back into the core outside any Tokio context.
+    runtime: tokio::runtime::Handle,
 }
 
 impl AirLoomCore {
@@ -281,9 +289,11 @@ impl AirLoomCore {
             nearby: Mutex::new(SmartRouter::new()),
             nearby_offer: Mutex::new(None),
             nearby_link: Mutex::new(None),
+            wfd_conn: Mutex::new(None),
             identity_secret: secret_bytes,
             callbacks: Mutex::new(None),
             shutdown: AtomicBool::new(false),
+            runtime: tokio::runtime::Handle::current(),
         });
 
         log_info!(
@@ -583,9 +593,22 @@ impl AirLoomCore {
             .unwrap_or(false)
     }
 
+    /// True while a GATT link object exists, even before the peer's hello.
+    pub fn nearby_attached(&self) -> bool {
+        self.nearby_link
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     /// True while the on-demand Wi-Fi Direct data channel is live.
     pub fn wifi_direct_active(&self) -> bool {
         self.lock_nearby().wifi_direct_active()
+    }
+
+    /// True while the channel is being negotiated (before the socket attaches).
+    pub fn wifi_direct_starting(&self) -> bool {
+        self.lock_nearby().wifi_direct_starting()
     }
 
     /// Stable, non-identifying advertisement badge derived from the node id.
@@ -604,6 +627,7 @@ impl AirLoomCore {
     }
 
     pub fn nearby_detach(&self) {
+        self.wfd_detach();
         if let Some(mut link) = self
             .nearby_link
             .lock()
@@ -613,6 +637,92 @@ impl AirLoomCore {
             link.reset();
         }
         self.set_ble_connected(false);
+    }
+
+    /// Attaches the Wi-Fi Direct tunnel after the platform exchanged the
+    /// one-time token. `host` selects the directional frame keys.
+    pub fn wfd_attach(self: &Arc<Self>, token: &str, host: bool) -> Result<()> {
+        let (key, peer) = {
+            let link = self.nearby_link.lock().unwrap_or_else(|e| e.into_inner());
+            let link = link.as_ref().ok_or(CoreError::NoSession)?;
+            let key = link
+                .session_key()
+                .ok_or_else(|| CoreError::protocol("BLE session key not established"))?;
+            let peer = link
+                .peer()
+                .ok_or_else(|| CoreError::protocol("BLE peer not authenticated"))?;
+            (key, peer)
+        };
+        let weak = Arc::downgrade(self);
+        let sink: Arc<dyn Fn(Vec<u8>) + Send + Sync> = Arc::new(move |bytes| {
+            if let Some(core) = weak.upgrade() {
+                core.emit_wfd_chunk(bytes);
+            }
+        });
+        let role = if host { WfdRole::Host } else { WfdRole::Client };
+        let conn = WfdConnection::new(role, &key, token, peer, sink);
+        let old = self
+            .wfd_conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(conn.clone());
+        if let Some(old) = old {
+            old.close("replaced by a new Wi-Fi Direct tunnel");
+        }
+        // Every connection handle needs its own accept loop: incoming file and
+        // directory requests arrive as streams on this tunnel, not on iroh.
+        self.start_receiver(conn);
+        self.set_wifi_direct_ready();
+        log_info!(
+            "nearby",
+            "Wi-Fi Direct data tunnel attached ({})",
+            if host { "host" } else { "client" }
+        );
+        Ok(())
+    }
+
+    /// Feeds TCP bytes read by the platform from the WFD socket.
+    pub fn wfd_receive(&self, data: Vec<u8>) -> Result<()> {
+        let conn = self
+            .wfd_conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or(CoreError::NoSession)?;
+        if let Err(err) = conn.feed(&data) {
+            log_warn!("nearby", "Wi-Fi Direct frame rejected: {err}");
+            self.wfd_detach();
+            self.set_wifi_direct_failed("Wi-Fi Direct authentication failed");
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Closes the data tunnel. The platform calls this on idle release or when
+    /// the TCP socket ends.
+    pub fn wfd_detach(&self) {
+        if let Some(conn) = self
+            .wfd_conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            conn.close("wifi-direct closed");
+        }
+    }
+
+    pub fn wfd_is_active(&self) -> bool {
+        self.wfd_conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|conn| conn.is_online())
+    }
+
+    fn emit_wfd_chunk(&self, data: Vec<u8>) {
+        if let Some(cb) = self.callbacks() {
+            cb.on_wfd_chunk(data);
+        }
     }
 
     /// Sends clipboard text over BLE. Returns false when the link is not ready
@@ -761,7 +871,10 @@ impl AirLoomCore {
                     log_info!("nearby", "near-field idle; remote iroh heartbeat resumed")
                 }
                 RouterAction::StartWifiDirect => {
-                    log_info!("nearby", "requesting on-demand Wi-Fi Direct setup")
+                    log_info!("nearby", "requesting on-demand Wi-Fi Direct setup");
+                    if let Some(cb) = self.callbacks() {
+                        cb.on_wifi_direct_prepare();
+                    }
                 }
                 RouterAction::StopWifiDirect => {
                     log_info!("nearby", "stopping Wi-Fi Direct and releasing its radio")
@@ -945,9 +1058,20 @@ impl AirLoomCore {
             );
             return Ok(true);
         }
-        let conn = self.active_conn()?;
+        let conn = self.data_conn().await?;
         let payload = serde_json::to_vec(notification)?;
-        send_message(&conn, MsgKind::Notification, &payload).await?;
+        if let Err(err) = send_message(&conn, MsgKind::Notification, &payload).await {
+            if self.live_wfd_conn().is_some() {
+                self.set_wifi_direct_failed("Wi-Fi Direct notification interrupted");
+                if let Ok(fallback) = self.active_conn() {
+                    log_debug!("notifications", "retrying notification over iroh");
+                    send_message(&fallback, MsgKind::Notification, &payload).await?;
+                    self.record_tx(payload.len() as u64);
+                    return Ok(true);
+                }
+            }
+            return Err(err);
+        }
         self.record_tx(payload.len() as u64);
         Ok(true)
     }
@@ -967,7 +1091,31 @@ impl AirLoomCore {
         if bytes.len() > MAX_CLIPBOARD_IMAGE {
             return Err(CoreError::Transfer("clipboard image too large".into()));
         }
-        let conn = self.active_conn()?;
+        let conn = self.data_conn().await?;
+        let using_wfd = self.live_wfd_conn().is_some();
+        let mut result = self
+            .send_clipboard_image_inner(&conn, bytes, format, target, suggested_name.clone())
+            .await;
+        if result.is_err() && using_wfd {
+            self.set_wifi_direct_failed("Wi-Fi Direct image transfer interrupted");
+            if let Ok(fallback) = self.active_conn() {
+                log_debug!("clipboard", "retrying image over iroh");
+                result = self
+                    .send_clipboard_image_inner(&fallback, bytes, format, target, suggested_name)
+                    .await;
+            }
+        }
+        result
+    }
+
+    async fn send_clipboard_image_inner(
+        &self,
+        conn: &Arc<dyn ConnectionHandle>,
+        bytes: &[u8],
+        format: &str,
+        target: ImageTarget,
+        suggested_name: Option<String>,
+    ) -> Result<()> {
         let mut stream = conn.open_bi().await?;
         write_stream_type(&mut stream.send, StreamType::Data).await?;
         let meta = ClipboardImageMeta {
@@ -988,28 +1136,26 @@ impl AirLoomCore {
 
     /// Lists a directory on the paired peer.
     pub async fn list_remote_dir(&self, root: &str, rel: &str) -> Result<Vec<FileEntry>> {
-        let conn = self.active_conn()?;
         let req = DirListRequestMsg {
             root: root.to_string(),
             rel: rel.to_string(),
         };
         let payload = serde_json::to_vec(&req)?;
         let reply: Reply<Vec<FileEntry>> = self
-            .roundtrip(&conn, MsgKind::DirListRequest, &payload)
+            .data_roundtrip(MsgKind::DirListRequest, &payload)
             .await?;
         reply.into_result().map_err(CoreError::PathRejected)
     }
 
     /// Requests a 200 px JPEG thumbnail from the paired peer.
     pub async fn request_thumbnail(&self, root: &str, rel: &str) -> Result<Vec<u8>> {
-        let conn = self.active_conn()?;
         let req = ThumbnailRequestMsg {
             root: root.to_string(),
             rel: rel.to_string(),
         };
         let payload = serde_json::to_vec(&req)?;
         let reply: Reply<ThumbnailData> = self
-            .roundtrip(&conn, MsgKind::ThumbnailRequest, &payload)
+            .data_roundtrip(MsgKind::ThumbnailRequest, &payload)
             .await?;
         let data = reply.into_result().map_err(CoreError::Transfer)?;
         data.to_bytes()
@@ -1029,11 +1175,9 @@ impl AirLoomCore {
 
     /// Lists the browse roots of the paired peer.
     pub async fn list_remote_roots(&self) -> Result<Vec<RootInfo>> {
-        let conn = self.active_conn()?;
         let payload = serde_json::to_vec(&RootsRequestMsg::default())?;
-        let reply: Reply<Vec<RootInfo>> = self
-            .roundtrip(&conn, MsgKind::RootsRequest, &payload)
-            .await?;
+        let reply: Reply<Vec<RootInfo>> =
+            self.data_roundtrip(MsgKind::RootsRequest, &payload).await?;
         reply.into_result().map_err(CoreError::PathRejected)
     }
 
@@ -1041,14 +1185,13 @@ impl AirLoomCore {
     ///
     /// Directories are refused: the UI only offers per-file deletion.
     pub async fn delete_remote(&self, root: &str, rel: &str) -> Result<()> {
-        let conn = self.active_conn()?;
         let req = DeleteRequestMsg {
             root: root.to_string(),
             rel: rel.to_string(),
         };
         let payload = serde_json::to_vec(&req)?;
         let reply: Reply<()> = self
-            .roundtrip(&conn, MsgKind::DeleteRequest, &payload)
+            .data_roundtrip(MsgKind::DeleteRequest, &payload)
             .await?;
         reply.into_result().map_err(CoreError::Transfer)?;
         Ok(())
@@ -1068,7 +1211,7 @@ impl AirLoomCore {
         let total = meta.len();
         let transfer_id = new_transfer_id();
         let name = file_label(rel);
-        let conn = self.active_conn()?;
+        let conn = self.data_conn().await?;
         self.emit_progress(
             &transfer_id,
             TransferDirection::Send,
@@ -1078,9 +1221,22 @@ impl AirLoomCore {
             TransferState::Active,
             None,
         );
-        let result = self
+        let using_wfd = self.live_wfd_conn().is_some();
+        let mut result = self
             .push_file_inner(&conn, &src, root, rel, total, &transfer_id)
             .await;
+        if result.is_err() && using_wfd {
+            // The tunnel vanished mid-flight. The receiver resumes by transfer
+            // id, so reissuing the same transfer over iroh continues from the
+            // acknowledged offset instead of restarting the file.
+            self.set_wifi_direct_failed("Wi-Fi Direct transfer interrupted");
+            if let Ok(fallback) = self.active_conn() {
+                log_debug!("transfer", "retrying {} over iroh", transfer_id);
+                result = self
+                    .push_file_inner(&fallback, &src, root, rel, total, &transfer_id)
+                    .await;
+            }
+        }
         self.finish_transfer(
             &transfer_id,
             &name,
@@ -1165,7 +1321,28 @@ impl AirLoomCore {
         rel: &str,
         dest_rel: &str,
     ) -> Result<String> {
-        let conn = self.active_conn()?;
+        let conn = self.data_conn().await?;
+        let using_wfd = self.live_wfd_conn().is_some();
+        let result = self.fetch_file_inner(&conn, root, rel, dest_rel).await;
+        if result.is_err() && using_wfd {
+            // Resume from the bytes already on disk; the peer honours the
+            // receiver's chunk-aligned offset, so no full restart is needed.
+            self.set_wifi_direct_failed("Wi-Fi Direct download interrupted");
+            if let Ok(fallback) = self.active_conn() {
+                log_debug!("transfer", "retrying download over iroh");
+                return self.fetch_file_inner(&fallback, root, rel, dest_rel).await;
+            }
+        }
+        result
+    }
+
+    async fn fetch_file_inner(
+        &self,
+        conn: &Arc<dyn ConnectionHandle>,
+        root: &str,
+        rel: &str,
+        dest_rel: &str,
+    ) -> Result<String> {
         let mut stream = conn.open_bi().await?;
         write_stream_type(&mut stream.send, StreamType::Data).await?;
         let req = PullFileRequestMsg {
@@ -1260,7 +1437,7 @@ impl AirLoomCore {
     /// Pause / resume / cancel a transfer locally and tell the peer.
     pub async fn control_transfer(&self, transfer_id: &str, action: TransferAction) -> Result<()> {
         self.apply_transfer_action(transfer_id, action.clone());
-        if let Some(conn) = self.active_conn().ok() {
+        if let Some(conn) = self.data_conn().await.ok() {
             let msg = TransferControlMsg {
                 transfer_id: transfer_id.to_string(),
                 action,
@@ -1291,6 +1468,71 @@ impl AirLoomCore {
             Some(session) if session.conn.is_online() => Ok(session.conn.clone()),
             _ => Err(CoreError::NoSession),
         }
+    }
+
+    /// Connection for bulk `0x02 Data`: the authenticated WFD tunnel when it is
+    /// live, otherwise iroh. This is the single routing point for file,
+    /// thumbnail, directory and image traffic.
+    async fn data_conn(&self) -> Result<Arc<dyn ConnectionHandle>> {
+        if let Some(conn) = self.live_wfd_conn() {
+            log_debug!("nearby", "bulk data routed over Wi-Fi Direct");
+            return Ok(conn);
+        }
+        if self.nearby_ready() {
+            // Give the access point / join exactly the same 3s budget as the
+            // platform handshake; after that the caller falls back to iroh.
+            self.prepare_high_speed_channel();
+            for _ in 0..30 {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                if let Some(conn) = self.live_wfd_conn() {
+                    log_debug!("nearby", "bulk data routed over Wi-Fi Direct");
+                    return Ok(conn);
+                }
+                if !self.nearby_wifi_direct_pending() {
+                    break;
+                }
+            }
+            log_debug!(
+                "nearby",
+                "Wi-Fi Direct not ready within 3s; bulk data uses iroh"
+            );
+        }
+        self.active_conn()
+    }
+
+    /// One data-stream request that transparently retries on iroh when the WFD
+    /// tunnel disappears after the route was selected.
+    async fn data_roundtrip<T: DeserializeOwned>(
+        &self,
+        kind: MsgKind,
+        payload: &[u8],
+    ) -> Result<T> {
+        let conn = self.data_conn().await?;
+        let using_wfd = self.live_wfd_conn().is_some();
+        match self.roundtrip(&conn, kind, payload).await {
+            Ok(reply) => Ok(reply),
+            Err(_err) if using_wfd => {
+                self.set_wifi_direct_failed("Wi-Fi Direct request interrupted");
+                log_debug!("nearby", "retrying {:?} over iroh", kind);
+                let fallback = self.active_conn()?;
+                self.roundtrip(&fallback, kind, payload).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn live_wfd_conn(&self) -> Option<Arc<dyn ConnectionHandle>> {
+        self.wfd_conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|conn| conn.is_online())
+            .map(|conn| conn.clone() as Arc<dyn ConnectionHandle>)
+    }
+
+    fn nearby_wifi_direct_pending(&self) -> bool {
+        let nearby = self.lock_nearby();
+        nearby.wifi_direct_active() || nearby.wifi_direct_starting()
     }
 
     fn record_tx(&self, bytes: u64) {
@@ -1363,12 +1605,14 @@ impl AirLoomCore {
 
     fn start_receiver(self: &Arc<Self>, conn: Arc<dyn ConnectionHandle>) {
         let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
+        let runtime = self.runtime.clone();
+        self.runtime.spawn(async move {
             loop {
                 match conn.accept_bi().await {
                     Ok(stream) => {
                         let Some(core) = weak.upgrade() else { break };
-                        tokio::spawn(async move {
+                        let task_runtime = runtime.clone();
+                        task_runtime.spawn(async move {
                             if let Err(err) = core.handle_stream(stream).await {
                                 log_warn!("protocol", "incoming stream failed: {err}");
                             }

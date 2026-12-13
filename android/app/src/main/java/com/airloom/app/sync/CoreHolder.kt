@@ -160,6 +160,14 @@ object CoreHolder {
             NearbyLink.onWifiDirectOffer(offer)
         }
 
+        override fun onWfdChunk(data: ByteArray) {
+            NearbyLink.onWfdChunk(data)
+        }
+
+        override fun onWifiDirectPrepare() {
+            // The phone is the initiator; the host's prepare needs no reply.
+        }
+
         override fun onTransfer(update: FfiTransfer) {
             scope.launch {
                 val current = _transfers.value.toMutableList()

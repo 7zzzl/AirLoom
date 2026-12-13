@@ -5,8 +5,7 @@
 //! Wi-Fi Direct disabled by policy, silently stays on iroh; the failure is
 //! written to the diagnostics log instead of interrupting the user.
 
-use std::collections::VecDeque;
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,7 +23,7 @@ use windows::Devices::WiFiDirect::WiFiDirectAdvertisementPublisher;
 use windows::Foundation::TypedEventHandler;
 use windows::Security::Credentials::PasswordCredential;
 use windows::Storage::Streams::{DataReader, DataWriter};
-use windows::core::GUID;
+use windows::core::{GUID, IInspectable};
 
 use crate::state::AppState;
 
@@ -48,7 +47,7 @@ struct Nearby {
     advertisement: Mutex<Option<BluetoothLEAdvertisementPublisher>>,
     wfd: Mutex<Option<WiFiDirectAdvertisementPublisher>>,
     listener: Mutex<Option<TcpListener>>,
-    connections: Mutex<VecDeque<std::net::TcpStream>>,
+    stream: Mutex<Option<TcpStream>>,
     last_activity: Mutex<Instant>,
 }
 
@@ -61,7 +60,7 @@ fn nearby() -> &'static Nearby {
         advertisement: Mutex::new(None),
         wfd: Mutex::new(None),
         listener: Mutex::new(None),
-        connections: Mutex::new(VecDeque::new()),
+        stream: Mutex::new(None),
         last_activity: Mutex::new(Instant::now()),
     })
 }
@@ -167,9 +166,42 @@ fn start_inner(app: &AppHandle) -> Result<(), String> {
 
                 let core = handler_app.state::<AppState>().core();
                 if let Some(core) = core {
+                    if !core.nearby_attached() {
+                        if let Err(err) = core.nearby_attach(244, None) {
+                            log(&handler_app, "warn", format!("BLE attach failed: {err}"));
+                            return Ok(());
+                        }
+                    }
                     core.record_nearby_activity();
                     if let Err(err) = core.nearby_receive(&bytes) {
                         log(&handler_app, "warn", format!("BLE frame rejected: {err}"));
+                        core.nearby_detach();
+                    }
+                }
+                Ok(())
+            },
+        ))
+        .map_err(|err| err.to_string())?;
+
+    // Windows does not tell us when a GATT central goes away unless we watch
+    // the notification subscription. Keep the core link tied to that
+    // lifecycle so a phone leaving range releases BLE (and the WFD tunnel).
+    let session_app = app.clone();
+    characteristic
+        .SubscribedClientsChanged(&TypedEventHandler::<GattLocalCharacteristic, IInspectable>::new(
+            move |sender, _| {
+                let Some(sender) = sender.as_ref() else {
+                    return Ok(());
+                };
+                let count = sender.SubscribedClients()?.Size()?;
+                let core = session_app.state::<AppState>().core();
+                if let Some(core) = core {
+                    if count == 0 {
+                        core.nearby_detach();
+                    } else if !core.nearby_attached() {
+                        if let Err(err) = core.nearby_attach(244, None) {
+                            log(&session_app, "warn", format!("BLE attach failed: {err}"));
+                        }
                     }
                 }
                 Ok(())
@@ -256,12 +288,29 @@ pub fn prepare(app: &AppHandle) {
     core.prepare_high_speed_channel();
     core.record_nearby_activity();
     *nearby().last_activity.lock().unwrap() = Instant::now();
+    ensure_host(app, &core);
+}
 
-    if core.wifi_direct_active() {
+/// A peer asked over BLE for the high-speed channel. The router already moved
+/// to `Starting`; only the platform-side access point needs to be brought up.
+pub fn prepare_from_peer(app: &AppHandle) {
+    let _ = OWNER.set(app.clone());
+    let Some(core) = app.state::<AppState>().core() else {
+        return;
+    };
+    ensure_host(app, &core);
+}
+
+fn ensure_host(app: &AppHandle, core: &airloom_core::AirLoomCore) {
+    if core.wifi_direct_active() || core.wifi_direct_starting() {
         if let Some(offer) = core.wifi_direct_offer() {
             let _ = core.nearby_send_offer(&offer);
         }
-        return;
+        // An AP that is already up is reused; only a brand-new negotiation
+        // creates fresh credentials.
+        if nearby().listener.lock().unwrap().is_some() {
+            return;
+        }
     }
 
     let host_ip =
@@ -274,10 +323,9 @@ pub fn prepare(app: &AppHandle) {
         }
     };
 
-    match start_access_point(&offer) {
+    match start_access_point(app, &offer) {
         Ok(listener) => {
             *nearby().listener.lock().unwrap() = Some(listener);
-            core.set_wifi_direct_ready();
             let sent = core.nearby_send_offer(&offer);
             log(app,
                 "info",
@@ -299,6 +347,7 @@ pub fn prepare(app: &AppHandle) {
 }
 
 fn start_access_point(
+    app: &AppHandle,
     offer: &airloom_core::WifiDirectOffer,
 ) -> Result<TcpListener, String> {
     let publisher = WiFiDirectAdvertisementPublisher::new().map_err(|err| err.to_string())?;
@@ -326,13 +375,15 @@ fn start_access_point(
     *nearby().wfd.lock().unwrap() = Some(publisher);
 
     let expected = offer.token.clone().into_bytes();
-    let connections = &nearby().connections;
-    let last_activity = &nearby().last_activity;
+    let app = app.clone();
     std::thread::spawn(move || {
         loop {
             match worker.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).ok();
+                    // A scanner may connect without sending the token. Bound
+                    // the handshake so one stalled socket cannot block the AP.
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
                     let mut stream = stream;
                     // First frame is the one-time token. A wrong token gets a
                     // closed socket; the access point itself stays up.
@@ -342,9 +393,66 @@ fn start_access_point(
                     if !ok {
                         continue;
                     }
+                    stream.set_read_timeout(None).ok();
                     let _ = stream.write_all(b"AIRLOOM-WFD/1\n");
-                    *last_activity.lock().unwrap() = Instant::now();
-                    connections.lock().unwrap().push_back(stream);
+                    let token = String::from_utf8_lossy(&header).into_owned();
+                    let Some(core) = app.state::<AppState>().core() else {
+                        continue;
+                    };
+                    // Install the writer before attach: `wfd_attach` marks the
+                    // channel ready, and a waiting transfer may emit its first
+                    // frames immediately.
+                    let writer = match stream.try_clone() {
+                        Ok(writer) => writer,
+                        Err(err) => {
+                            log(&app, "warn", format!("WFD socket clone failed: {err}"));
+                            continue;
+                        }
+                    };
+                    *nearby().stream.lock().unwrap() = Some(writer);
+                    if let Err(err) = core.wfd_attach(&token, true) {
+                        nearby().stream.lock().unwrap().take();
+                        log(&app, "warn", format!("WFD attach failed: {err}"));
+                        continue;
+                    }
+                    *nearby().last_activity.lock().unwrap() = Instant::now();
+                    log(&app, "info", "Wi-Fi Direct data tunnel authenticated");
+
+                    let reader_core = core.clone();
+                    let reader_app = app.clone();
+                    std::thread::spawn(move || {
+                        let mut buf = vec![0u8; 64 * 1024];
+                        loop {
+                            match stream.read(&mut buf) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    *nearby().last_activity.lock().unwrap() = Instant::now();
+                                    if let Err(err) =
+                                        reader_core.wfd_receive(buf[..n].to_vec())
+                                    {
+                                        log(
+                                            &reader_app,
+                                            "warn",
+                                            format!("WFD frame read failed: {err}"),
+                                        );
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
+                                    log(
+                                        &reader_app,
+                                        "warn",
+                                        format!("WFD socket read failed: {err}"),
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+                        nearby().stream.lock().unwrap().take();
+                        reader_core.wfd_detach();
+                        reader_core.set_wifi_direct_failed("Wi-Fi Direct socket closed");
+                        log(&reader_app, "info", "Wi-Fi Direct data tunnel closed");
+                    });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(250));
@@ -367,7 +475,7 @@ fn spawn_watchdog(app: AppHandle) {
             let Some(core) = app.state::<AppState>().core() else {
                 break;
             };
-            if !core.wifi_direct_active() {
+            if !core.wifi_direct_active() && !core.wifi_direct_starting() {
                 stop_access_point();
                 break;
             }
@@ -375,6 +483,7 @@ fn spawn_watchdog(app: AppHandle) {
             if idle {
                 log(&app, "info", "Wi-Fi Direct idle for 30s, releasing");
                 core.clear_wifi_direct_offer();
+                core.set_wifi_direct_failed("idle timeout");
                 stop_access_point();
                 break;
             }
@@ -387,7 +496,33 @@ fn stop_access_point() {
         let _ = publisher.Stop();
     }
     nearby().listener.lock().unwrap().take();
-    nearby().connections.lock().unwrap().clear();
+    if let Some(stream) = nearby().stream.lock().unwrap().take() {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+    if let Some(app) = OWNER.get() {
+        if let Some(core) = app.state::<AppState>().core() {
+            core.wfd_detach();
+        }
+    }
+}
+
+/// Writes one encrypted WFD frame to the authenticated socket.
+pub fn send_wfd_chunk(data: &[u8]) -> bool {
+    use std::io::Write;
+    let Some(mut stream) = nearby()
+        .stream
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|stream| stream.try_clone().ok())
+    else {
+        return false;
+    };
+    if stream.write_all(data).is_err() {
+        return false;
+    }
+    *nearby().last_activity.lock().unwrap() = Instant::now();
+    true
 }
 
 /// True when the Windows host exposes the BLE peripheral role.

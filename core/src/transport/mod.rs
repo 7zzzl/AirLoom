@@ -8,6 +8,7 @@ pub mod ble;
 pub mod ble_link;
 pub mod iroh;
 pub mod router;
+pub mod wfd_link;
 pub mod wifidirect;
 
 use std::fmt;
@@ -23,6 +24,7 @@ pub use ble::{BleFragmenter, BleReassembler};
 pub use ble_link::BleLink;
 pub use iroh::IrohTransport;
 pub use router::{NearbyRoute, RouterAction, RouterEvent, SmartRouter};
+pub use wfd_link::{WfdConnection, WfdRole};
 pub use wifidirect::WifiDirectOffer;
 
 /// A peer's public identity (iroh endpoint id / Ed25519 public key).
