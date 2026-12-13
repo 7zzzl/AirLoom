@@ -49,11 +49,13 @@ object NotificationImages {
 
         runCatching {
             val bundles = notification.extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
-            val messages = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
-            messages?.asReversed()?.forEach { message ->
-                if (out.size >= MAX_IMAGES) return@forEach
-                val uri = message.dataUri ?: return@forEach
-                add(decodeUri(context, uri))
+            if (bundles != null) {
+                for (index in bundles.indices.reversed()) {
+                    if (out.size >= MAX_IMAGES) break
+                    val bundle = bundles[index] as? Bundle ?: continue
+                    val uri = bundle.getString("data_uri")?.let(Uri::parse) ?: continue
+                    add(decodeUri(context, uri))
+                }
             }
         }
 
