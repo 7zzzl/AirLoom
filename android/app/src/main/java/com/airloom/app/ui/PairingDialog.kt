@@ -1,6 +1,7 @@
 package com.airloom.app.ui
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,6 +68,7 @@ import java.util.concurrent.Executors
 @Composable
 fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val pairing by CoreHolder.pairing.collectAsState()
     var scanning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -74,6 +76,24 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
 
     LaunchedEffect(Unit) {
         runCatchingCancellable { CoreHolder.refreshPairing() }.onFailure { onToast(CoreHolder.exceptionMessage(it)) }
+    }
+
+    fun pairFromText(raw: String) {
+        val text = raw.trim()
+        if (!text.startsWith("airloom://pair/v1/")) {
+            onToast("这不是 AirLoom 配对链接")
+            return
+        }
+        busy = true
+        scope.launch {
+            runCatchingCancellable { CoreHolder.pairWithText(text) }
+                .onSuccess { result ->
+                    onToast("已配对 ${result.deviceName}")
+                    onPaired()
+                }
+                .onFailure { onToast(CoreHolder.exceptionMessage(it)) }
+            busy = false
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -122,7 +142,7 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { scanning = true }) { Text("扫码配对") }
+                    OutlinedButton(onClick = { scanning = true }, enabled = !busy) { Text(if (busy) "连接中…" else "扫码配对") }
                     Button(
                         enabled = !busy,
                         onClick = {
@@ -134,8 +154,24 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
                         },
                     ) { Text(if (busy) "刷新中…" else "刷新二维码") }
                 }
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val raw = clipboard?.primaryClip
+                            ?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)
+                            ?.coerceToText(context)
+                            ?.toString()
+                        if (raw.isNullOrBlank()) {
+                            onToast("剪贴板里没有配对链接")
+                        } else {
+                            pairFromText(raw)
+                        }
+                    },
+                ) { Text("从剪贴板粘贴配对链接") }
                 Spacer(Modifier.height(4.dp))
-                TextButton(onClick = onDismiss) { Text("关闭") }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("关闭") }
             }
         }
     }
@@ -145,14 +181,7 @@ fun PairingDialog(onDismiss: () -> Unit, onPaired: () -> Unit, onToast: (String)
             onDismiss = { scanning = false },
             onResult = { text ->
                 scanning = false
-                scope.launch {
-                    runCatchingCancellable { CoreHolder.pairWithText(text) }
-                        .onSuccess { result ->
-                            onToast("已配对 ${result.deviceName}")
-                            onPaired()
-                        }
-                        .onFailure { onToast(CoreHolder.exceptionMessage(it)) }
-                }
+                pairFromText(text)
             },
         )
     }

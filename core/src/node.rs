@@ -384,6 +384,13 @@ impl AirLoomCore {
         if payload.device_name.trim().is_empty() {
             return Err(CoreError::Pairing("payload missing device name".into()));
         }
+        log_info!(
+            "pairing",
+            "pairing with {} ({} direct address(es), relay={})",
+            node,
+            payload.direct_addresses.len(),
+            payload.relay_url.as_deref().unwrap_or("none")
+        );
         let result = self
             .dial_and_handshake(
                 node,
@@ -414,6 +421,7 @@ impl AirLoomCore {
             state.reconnect.as_ref().map(|t| (t.node_id, t.addrs.clone(), t.relay.clone()))
         };
         let Some((node_id, addrs, relay)) = target else {
+            log_debug!("pairing", "reconnect skipped: no cached peer address");
             return Ok(false);
         };
         self.dial_and_handshake(node_id, addrs, relay, None).await?;

@@ -235,9 +235,14 @@
         </div>
         <p class="modal-hint">在 AirLoom Android 上扫描此二维码<br />配对码一次有效</p>
         <img id="qr-image" class="qr-image" alt="配对二维码" />
+        <div id="qr-relay" class="qr-relay hidden"></div>
         <div id="qr-code" class="qr-code">------</div>
         <div id="qr-device" class="qr-device"></div>
         <div class="modal-actions">
+          <button id="qr-copy" class="small-button" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></svg>
+            复制配对链接
+          </button>
           <button id="qr-refresh" class="small-button" type="button">
             <svg viewBox="0 0 24 24" width="15" height="15"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
             刷新配对码

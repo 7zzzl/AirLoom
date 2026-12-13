@@ -98,7 +98,16 @@ fun AirLoomRoot() {
                         showPairing = true
                         scope.launch { runCatchingCancellable { CoreHolder.refreshPairing() } }
                     },
-                    onReconnect = { scope.launch { runCatchingCancellable { CoreHolder.reconnect() } } },
+                    onReconnect = {
+                        scope.launch {
+                            val ok = runCatchingCancellable { CoreHolder.reconnect() }.getOrNull()
+                            if (ok != true) {
+                                snackbar.showSnackbar("旧连接不可用，请重新扫码配对")
+                                showPairing = true
+                                runCatchingCancellable { CoreHolder.refreshPairing() }
+                            }
+                        }
+                    },
                     onToast = { message -> scope.launch { snackbar.showSnackbar(message) } },
                 )
             }

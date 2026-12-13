@@ -29,9 +29,12 @@ const state = {
     view: "list",
   },
   settingsDraft: null,
+  qrPayload: "",
   thumbCache: new Map(),
   dragHighlight: false,
 };
+
+let qrTimer = 0;
 
 /* Thin-line icon set (Lucide-style, 1.75px stroke). No emoji anywhere. */
 const svg = (body, size = 18) =>
@@ -169,25 +172,52 @@ async function onStateButton() {
 
 /* ------------------------------ pairing ------------------------------- */
 
+function closeQr() {
+  $("qr-modal").classList.add("hidden");
+  clearTimeout(qrTimer);
+}
+
 async function openQr() {
   $("qr-modal").classList.remove("hidden");
   $("qr-image").removeAttribute("src");
   $("qr-code").textContent = "------";
+  $("qr-relay").classList.add("hidden");
   try {
     const data = await call("pairing_payload");
     fillQr(data);
   } catch {
-    $("qr-modal").classList.add("hidden");
+    closeQr();
   }
 }
 
 function fillQr(data) {
+  state.qrPayload = String(data.payload || "");
   $("qr-image").src = data.qr;
   const code = String(data.code || "");
   $("qr-code").textContent = code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code || "------";
   const deviceLine = [data.device_name, data.node_id].filter(Boolean).join(" · ");
   $("qr-device").textContent = deviceLine;
   $("qr-device").classList.toggle("hidden", !deviceLine);
+
+  clearTimeout(qrTimer);
+  const relayEl = $("qr-relay");
+  relayEl.classList.remove("hidden", "ready", "pending");
+  if (data.relay) {
+    let host = String(data.relay);
+    try {
+      host = new URL(host).host.replace(/\.$/, "");
+    } catch {
+      /* keep raw */
+    }
+    relayEl.textContent = `中继已就绪 · ${host}`;
+    relayEl.classList.add("ready");
+  } else {
+    relayEl.textContent = "正在连接中继，跨网配对请稍候…";
+    relayEl.classList.add("pending");
+    qrTimer = setTimeout(() => {
+      if (!$("qr-modal").classList.contains("hidden")) refreshQr();
+    }, 3000);
+  }
 }
 
 async function refreshQr() {
@@ -910,7 +940,16 @@ function bindUi() {
     }
   });
 
-  $("qr-close").addEventListener("click", () => $("qr-modal").classList.add("hidden"));
+  $("qr-close").addEventListener("click", closeQr);
+  $("qr-copy").addEventListener("click", async () => {
+    if (!state.qrPayload) return;
+    try {
+      await navigator.clipboard.writeText(state.qrPayload);
+      notify("success", "配对链接已复制，可发送到手机粘贴");
+    } catch {
+      notify("error", "复制失败，请手动选择二维码内容");
+    }
+  });
   $("qr-refresh").addEventListener("click", refreshQr);
 
   $("power-transfer").addEventListener("change", async (event) => {

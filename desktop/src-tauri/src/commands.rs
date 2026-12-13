@@ -75,6 +75,7 @@ pub struct PairingDto {
     pub expires_at_ms: u64,
     pub node_id: String,
     pub device_name: String,
+    pub relay: Option<String>,
 }
 
 #[tauri::command]
@@ -115,7 +116,7 @@ pub fn get_settings(app: AppHandle) -> Settings {
 
 fn qr_png(payload: &str) -> Result<String, String> {
     let code = qrcode::QrCode::new(payload.as_bytes()).map_err(|err| err.to_string())?;
-    let image = code.render::<image::Luma<u8>>().min_dimensions(260, 260).build();
+    let image = code.render::<image::Luma<u8>>().min_dimensions(340, 340).build();
     let mut bytes = Vec::new();
     image
         .write_to(
@@ -136,6 +137,7 @@ fn pairing_dto(payload: PairingPayload) -> Result<PairingDto, String> {
         expires_at_ms: payload.generated_ms + 120_000,
         node_id: payload.node_id,
         device_name: payload.device_name,
+        relay: payload.relay_url,
     })
 }
 
