@@ -163,6 +163,15 @@ impl Transport for IrohTransport {
     }
 
     fn relay_url(&self) -> Option<String> {
+        // Prefer the relay this endpoint actually selected. With the default
+        // relay map the chosen home relay is only known after the endpoint has
+        // connected, and it must be the one carried in the pairing QR so a
+        // peer on another network can dial through the same relay.
+        for addr in self.endpoint.addr().addrs {
+            if let TransportAddr::Relay(url) = addr {
+                return Some(url.to_string());
+            }
+        }
         self.relay_url.clone()
     }
 
@@ -221,6 +230,10 @@ impl IrohConnection {
     fn classify(&self) -> ChannelKind {
         let paths = self.conn.paths();
         let mut relay_fallback = false;
+        // QUIC can report the connection before a path is marked selected. Keep
+        // the best available direct candidate so the peer never shows a bogus
+        // "remote P2P" badge while both ends are on the same LAN.
+        let mut ip_fallback: Option<ChannelKind> = None;
         for path in paths.iter() {
             if path.is_selected() {
                 return match path.remote_addr() {
@@ -235,9 +248,22 @@ impl IrohConnection {
                     _ => ChannelKind::RemoteP2p,
                 };
             }
+            if let TransportAddr::Ip(sock) = path.remote_addr() {
+                let candidate = if is_lan_ip(sock.ip()) {
+                    ChannelKind::Lan
+                } else {
+                    ChannelKind::RemoteP2p
+                };
+                if ip_fallback != Some(ChannelKind::Lan) {
+                    ip_fallback = Some(candidate);
+                }
+            }
             if path.is_relay() {
                 relay_fallback = true;
             }
+        }
+        if let Some(kind) = ip_fallback {
+            return kind;
         }
         if relay_fallback {
             ChannelKind::Relay
