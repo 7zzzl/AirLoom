@@ -97,7 +97,11 @@ APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
    Download/Pictures/Documents 等白名单目录。
 5. **分享面板**：“复制到电脑”“发送到电脑”两个 Direct Share 入口固定在分享面板第一排；
    也可从任意应用分享文件，透明中转页会自动移交前台服务后退出。
-6. **保活**：允许通知、忽略电池优化，前台服务以 `dataSync` 类型常驻并断线重连。
+6. **近场免配对连接**：授予“附近的设备”权限（Android 12+ 蓝牙、Android 13+ Wi‑Fi），
+   电脑端会自动以 BLE GATT 外设广播；手机连上后顶栏显示“蓝牙”。打开文件卡时电脑按需开
+   临时 Wi‑Fi Direct 热点，手机绑定直连网卡后显示“Wi‑Fi Direct”。这两项都不需要系统蓝牙
+   配对，也不会申请定位权限；硬件不支持时自动留在 iroh，不会报错。
+7. **保活**：允许通知、忽略电池优化，前台服务以 `dataSync|connectedDevice` 类型常驻并断线重连。
 
 ## 测试
 
@@ -105,8 +109,8 @@ APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
 cargo test
 ```
 
-覆盖配对鉴权、剪贴板防回环、路径穿越拦截、缩略图生成、1 MB 分块断点续传，以及本地双节点
-回环集成测试。
+覆盖配对鉴权、剪贴板防回环、路径穿越拦截、缩略图生成、1 MB 分块断点续传、本地双节点
+回环集成测试，以及三层选路、BLE 10 秒断线/分片重组与 Wi‑Fi Direct 3 秒回落/30 秒回收。
 
 ## 安全模型
 

@@ -169,7 +169,9 @@ impl PairingManager {
         let mut guard = self.lock();
         let valid = guard
             .as_ref()
-            .map(|p| p.expires_ms > now_ms() && constant_time_eq(p.code.as_bytes(), code.as_bytes()))
+            .map(|p| {
+                p.expires_ms > now_ms() && constant_time_eq(p.code.as_bytes(), code.as_bytes())
+            })
             .unwrap_or(false);
         if valid {
             *guard = None;
@@ -234,9 +236,8 @@ impl TrustStore {
         let path = path.as_ref().to_path_buf();
         let peers = if path.exists() {
             let bytes = std::fs::read(&path)?;
-            let file: TrustFile = serde_json::from_slice(&bytes).map_err(|e| {
-                CoreError::Pairing(format!("trust store {}: {e}", path.display()))
-            })?;
+            let file: TrustFile = serde_json::from_slice(&bytes)
+                .map_err(|e| CoreError::Pairing(format!("trust store {}: {e}", path.display())))?;
             file.peers
         } else {
             BTreeMap::new()

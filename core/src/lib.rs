@@ -36,4 +36,6 @@ pub use node::{
 };
 pub use pairing::{PairingPayload, TrustStore, TrustedPeer};
 pub use protocol::{FileEntry, ImageTarget, NotificationMsg, TransferAction};
-pub use transport::{ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind};
+pub use transport::{
+    ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind, WifiDirectOffer,
+};

@@ -122,13 +122,11 @@ impl FileAccess {
         let root = self.root(id)?;
         let normalized = normalize_relative(rel)?;
         let candidate = safe_join(&root.path, &normalized)?;
-        let canonical = candidate.canonicalize().map_err(|_| {
-            CoreError::FileNotFound(candidate.clone())
-        })?;
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|_| CoreError::FileNotFound(candidate.clone()))?;
         if !canonical.starts_with(&root.path) {
-            return Err(CoreError::PathRejected(format!(
-                "path escapes root: {rel}"
-            )));
+            return Err(CoreError::PathRejected(format!("path escapes root: {rel}")));
         }
         Ok(canonical)
     }
@@ -137,9 +135,7 @@ impl FileAccess {
     pub fn list(&self, id: &str, rel: &str) -> Result<Vec<FileEntry>> {
         let dir = self.resolve(id, rel)?;
         if !dir.is_dir() {
-            return Err(CoreError::PathRejected(format!(
-                "not a directory: {rel}"
-            )));
+            return Err(CoreError::PathRejected(format!("not a directory: {rel}")));
         }
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(&dir)? {
@@ -256,7 +252,9 @@ pub fn safe_join(root: &Path, rel: &Path) -> Result<PathBuf> {
     let mut current = root.to_path_buf();
     for component in rel.components() {
         let Component::Normal(part) = component else {
-            return Err(CoreError::PathRejected("relative component expected".into()));
+            return Err(CoreError::PathRejected(
+                "relative component expected".into(),
+            ));
         };
         current.push(part);
         if current.symlink_metadata().is_ok() {
@@ -537,13 +535,10 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("Pictures")).unwrap();
         std::fs::create_dir_all(dir.path().join("Documents")).unwrap();
         std::fs::write(dir.path().join("Documents/notes.txt"), b"hello").unwrap();
-        let access = FileAccess::with_roots([(
-            "pictures".to_string(),
-            dir.path().join("Pictures"),
-        ), (
-            "documents".to_string(),
-            dir.path().join("Documents"),
-        )])
+        let access = FileAccess::with_roots([
+            ("pictures".to_string(), dir.path().join("Pictures")),
+            ("documents".to_string(), dir.path().join("Documents")),
+        ])
         .unwrap();
         (dir, access)
     }
@@ -613,7 +608,9 @@ mod tests {
         assert_eq!(thumbnail_dimensions(800, 400, 200), (200, 100));
         assert_eq!(thumbnail_dimensions(50, 20, 200), (50, 20));
 
-        let bytes = access.thumbnail_jpeg("pictures", "large.png", THUMB_SIZE).unwrap();
+        let bytes = access
+            .thumbnail_jpeg("pictures", "large.png", THUMB_SIZE)
+            .unwrap();
         assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
         let img = image::load_from_memory(&bytes).unwrap();
         assert_eq!(img.width(), 200);
@@ -624,8 +621,12 @@ mod tests {
     fn thumbnail_rejects_non_image() {
         let (tmp, access) = make_root();
         std::fs::write(tmp.path().join("Pictures/readme.txt"), b"nope").unwrap();
-        assert!(access.thumbnail_jpeg("pictures", "readme.txt", 200).is_err());
-        assert!(access.thumbnail_jpeg("pictures", "missing.png", 200).is_err());
+        assert!(access
+            .thumbnail_jpeg("pictures", "readme.txt", 200)
+            .is_err());
+        assert!(access
+            .thumbnail_jpeg("pictures", "missing.png", 200)
+            .is_err());
     }
 
     #[tokio::test]
@@ -689,7 +690,10 @@ mod tests {
         let got = hash_file(&path).await.unwrap();
         let expect: [u8; 32] = Sha256::digest(&data).into();
         assert_eq!(got, expect);
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

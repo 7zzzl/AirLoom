@@ -6,14 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iroh::endpoint::presets;
-use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
-};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::{
-    BiStream, ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind,
-};
+use super::{BiStream, ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind};
 use crate::error::{CoreError, Result};
 use crate::protocol::ALPN;
 
@@ -104,7 +100,10 @@ impl IrohTransport {
             builder = builder.secret_key(key);
         }
 
-        let endpoint = builder.bind().await.map_err(|e| CoreError::transport(format!("bind endpoint: {e}")))?;
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|e| CoreError::transport(format!("bind endpoint: {e}")))?;
 
         Ok(Self {
             endpoint,
@@ -187,7 +186,9 @@ impl Transport for IrohTransport {
         let connection = accepting
             .await
             .map_err(|e| CoreError::transport(format!("accept handshake: {e}")))?;
-        Ok(Some(Arc::new(IrohConnection { conn: Arc::new(connection) }) as Arc<dyn ConnectionHandle>))
+        Ok(Some(Arc::new(IrohConnection {
+            conn: Arc::new(connection),
+        }) as Arc<dyn ConnectionHandle>))
     }
 
     async fn connect(
@@ -214,7 +215,9 @@ impl Transport for IrohTransport {
             .await
             .map_err(|_| CoreError::Timeout(format!("connect to {node_id}")))?
             .map_err(|e| CoreError::transport(format!("connect: {e}")))?;
-        Ok(Arc::new(IrohConnection { conn: Arc::new(connection) }))
+        Ok(Arc::new(IrohConnection {
+            conn: Arc::new(connection),
+        }))
     }
 
     async fn close(&self) {
@@ -275,9 +278,7 @@ impl IrohConnection {
 
 fn is_lan_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback() || v4.is_private() || v4.is_link_local()
-        }
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
         IpAddr::V6(v6) => is_lan_ipv6(v6),
     }
 }
@@ -422,8 +423,9 @@ mod tests {
             .await
             .unwrap();
             let mut peer_stream = accepted.accept_bi().await.unwrap();
-            let (kind, payload) =
-                crate::protocol::read_frame(&mut peer_stream.recv).await.unwrap();
+            let (kind, payload) = crate::protocol::read_frame(&mut peer_stream.recv)
+                .await
+                .unwrap();
             assert_eq!(kind, crate::protocol::MsgKind::Heartbeat);
             assert_eq!(payload, b"ping");
         }

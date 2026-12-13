@@ -181,14 +181,8 @@ mod tests {
 
     #[test]
     fn clipboard_hash_is_stable_and_distinct() {
-        assert_eq!(
-            clipboard_hash_text("hello"),
-            clipboard_hash_bytes(b"hello")
-        );
-        assert_ne!(
-            clipboard_hash_text("hello"),
-            clipboard_hash_text("hello ")
-        );
+        assert_eq!(clipboard_hash_text("hello"), clipboard_hash_bytes(b"hello"));
+        assert_ne!(clipboard_hash_text("hello"), clipboard_hash_text("hello "));
     }
 
     #[test]

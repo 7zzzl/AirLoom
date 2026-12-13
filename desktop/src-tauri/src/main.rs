@@ -5,6 +5,7 @@ mod commands;
 mod context_menu;
 mod feed;
 mod ipc;
+mod nearby;
 mod notify;
 mod power;
 mod settings;
@@ -66,6 +67,8 @@ fn main() {
             commands::transfers,
             commands::transfer_action,
             commands::power_status,
+            commands::prepare_high_speed,
+            commands::nearby_status,
             commands::set_power,
             commands::set_transfer_timeout,
             commands::set_browsing,
@@ -94,6 +97,7 @@ fn main() {
             }
             tray::create(&handle)?;
             let _ = clipboard_win::start(handle.clone());
+            nearby::start(handle.clone());
 
             if !args.iter().any(|arg| arg == "--minimized") {
                 window::show_main(&handle);

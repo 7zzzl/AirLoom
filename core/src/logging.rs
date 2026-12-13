@@ -88,10 +88,7 @@ impl RingLog {
     }
 
     pub fn len(&self) -> usize {
-        self.records
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.records.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -174,11 +171,7 @@ pub fn install_panic_hook() {
         } else {
             "non-string panic payload".to_string()
         };
-        log(
-            LogLevel::Error,
-            "panic",
-            format!("{payload} at {location}"),
-        );
+        log(LogLevel::Error, "panic", format!("{payload} at {location}"));
         previous(info);
     }));
 }

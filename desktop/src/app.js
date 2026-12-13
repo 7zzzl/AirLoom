@@ -940,7 +940,11 @@ function bindUi() {
   $("window-min").addEventListener("click", () => currentWindow()?.minimize().catch(() => {}));
   $("window-close").addEventListener("click", () => currentWindow()?.hide().catch(() => {}));
 
-  $("file-head").addEventListener("click", () => setFileExpanded(!state.file.expanded));
+  $("file-head").addEventListener("click", () => {
+    const expand = !state.file.expanded;
+    setFileExpanded(expand);
+    if (expand) call("prepare_high_speed").catch(() => {});
+  });
   $("file-back").addEventListener("click", () => loadDir(parentRel(state.file.rel)));
   $("file-refresh").addEventListener("click", () => loadDir(state.file.rel));
   $("file-upload").addEventListener("click", (event) => {
@@ -1104,6 +1108,7 @@ function bindUi() {
       const payload = event.payload;
       if (payload.type === "over") {
         $("file-card").classList.add("dragging");
+        call("prepare_high_speed").catch(() => {});
       } else if (payload.type === "leave") {
         $("file-card").classList.remove("dragging");
       } else if (payload.type === "drop") {

@@ -1,5 +1,7 @@
 package com.airloom.app.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -443,9 +447,17 @@ private fun PermissionsCard(context: Context, mode: ClipboardMode, onToast: (Str
             android.content.pm.PackageManager.PERMISSION_GRANTED
     }
     val camera = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
+        PackageManager.PERMISSION_GRANTED
+    val ble = Build.VERSION.SDK_INT < 31 ||
+        (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) ==
+            PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED)
+    val nearbyWifi = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) ==
+        PackageManager.PERMISSION_GRANTED
     val shizuku = mode != ClipboardMode.SHIZUKU || (ShizukuBridge.isReady() && ShizukuBridge.hasPermission())
-    if (notifications && listener && allFiles && camera && shizuku) return
+    if (notifications && listener && allFiles && camera && ble && nearbyWifi && shizuku) return
 
     SectionCard("基础权限") {
         Text("全部授权后本卡片自动隐藏", color = Muted, fontSize = 11.sp)
@@ -466,6 +478,24 @@ private fun PermissionsCard(context: Context, mode: ClipboardMode, onToast: (Str
             }.onFailure { onToast("请在系统设置中手动授予所有文件访问") }
         }
         PermissionRow("相机（扫码配对）", camera) {}
+        PermissionRow("蓝牙近场（免配对连接）", ble) {
+            (context as? Activity)?.let {
+                ActivityCompat.requestPermissions(
+                    it,
+                    arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT),
+                    4201,
+                )
+            }
+        }
+        PermissionRow("附近设备（按需 Wi-Fi Direct）", nearbyWifi) {
+            (context as? Activity)?.let {
+                ActivityCompat.requestPermissions(
+                    it,
+                    arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES),
+                    4202,
+                )
+            }
+        }
         if (mode == ClipboardMode.SHIZUKU) {
             PermissionRow("Shizuku 剪贴板权限", shizuku) {
                 if (!ShizukuBridge.hasPermission()) ShizukuBridge.requestPermission()

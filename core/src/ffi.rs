@@ -19,7 +19,7 @@ use crate::pairing::{PairingPayload, TrustedPeer, DEFAULT_CODE_TTL};
 use crate::protocol::{
     now_ms, FileEntry, ImageTarget, NotificationImage, NotificationMsg, TransferAction,
 };
-use crate::transport::ChannelKind;
+use crate::transport::{ChannelKind, WifiDirectOffer};
 
 /// Errors crossing the FFI boundary (rich errors in Kotlin: `FfiException`).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -130,6 +130,8 @@ pub struct FfiPeer {
 fn channel_str(channel: ChannelKind) -> String {
     match channel {
         ChannelKind::Lan => "lan",
+        ChannelKind::Bluetooth => "bluetooth",
+        ChannelKind::WifiDirect => "wifi_direct",
         ChannelKind::RemoteP2p => "remote_p2p",
         ChannelKind::Relay => "relay",
         ChannelKind::Standby => "standby",
@@ -154,6 +156,44 @@ impl From<PeerSnapshot> for FfiPeer {
     }
 }
 
+/// Ephemeral Wi-Fi Direct credentials published by the Windows host and
+/// delivered to Android over the BLE control link.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiWifiDirectOffer {
+    pub ssid: String,
+    pub passphrase: String,
+    pub host_ip: String,
+    pub port: u16,
+    pub token: String,
+    pub expires_ms: u64,
+}
+
+impl From<WifiDirectOffer> for FfiWifiDirectOffer {
+    fn from(offer: WifiDirectOffer) -> Self {
+        FfiWifiDirectOffer {
+            ssid: offer.ssid,
+            passphrase: offer.passphrase,
+            host_ip: offer.host_ip,
+            port: offer.port,
+            token: offer.token,
+            expires_ms: offer.expires_ms,
+        }
+    }
+}
+
+impl From<FfiWifiDirectOffer> for WifiDirectOffer {
+    fn from(offer: FfiWifiDirectOffer) -> Self {
+        WifiDirectOffer {
+            ssid: offer.ssid,
+            passphrase: offer.passphrase,
+            host_ip: offer.host_ip,
+            port: offer.port,
+            token: offer.token,
+            expires_ms: offer.expires_ms,
+        }
+    }
+}
+
 /// Whole-node status for the settings screen and top bar.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiStatus {
@@ -165,6 +205,9 @@ pub struct FfiStatus {
     pub trusted_peers: u32,
     pub relay_configured: bool,
     pub output_dir: String,
+    pub ble_connected: bool,
+    pub wifi_direct_active: bool,
+    pub nearby_state: String,
 }
 
 impl From<StatusSnapshot> for FfiStatus {
@@ -178,6 +221,9 @@ impl From<StatusSnapshot> for FfiStatus {
             device_name: status.device_name,
             relay_configured: status.relay_configured,
             output_dir: status.output_dir,
+            ble_connected: status.ble_connected,
+            wifi_direct_active: status.wifi_direct_active,
+            nearby_state: status.nearby_state,
         }
     }
 }
@@ -338,6 +384,10 @@ pub trait AirLoomCallbacks: Send + Sync {
         saved_path: Option<String>,
     );
     fn on_transfer(&self, update: FfiTransfer);
+    /// Opaque GATT packet the phone must write to the host's write UUID.
+    fn on_nearby_chunk(&self, data: Vec<u8>);
+    /// Wi-Fi Direct credentials arrived over BLE.
+    fn on_wifi_direct_offer(&self, offer: FfiWifiDirectOffer);
 }
 
 struct CallbackBridge {
@@ -400,6 +450,14 @@ impl CoreCallbacks for CallbackBridge {
 
     fn on_transfer(&self, update: TransferUpdate) {
         self.host.on_transfer(update.into());
+    }
+
+    fn on_nearby_chunk(&self, data: Vec<u8>) {
+        self.host.on_nearby_chunk(data);
+    }
+
+    fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
+        self.host.on_wifi_direct_offer(offer.into());
     }
 }
 
@@ -478,6 +536,71 @@ impl AirLoomClient {
     /// Free-form diagnostics (ring buffer export) for the settings screen.
     pub fn export_logs(&self) -> String {
         self.core.export_logs()
+    }
+
+    /// Pre-warm the on-demand Wi-Fi Direct data channel.
+    pub fn prepare_high_speed_channel(&self) -> bool {
+        self.core.prepare_high_speed_channel()
+    }
+
+    pub fn set_ble_connected(&self, connected: bool) {
+        self.core.set_ble_connected(connected);
+    }
+
+    pub fn set_wifi_direct_ready(&self) {
+        self.core.set_wifi_direct_ready();
+    }
+
+    pub fn set_wifi_direct_failed(&self, reason: String) {
+        self.core.set_wifi_direct_failed(reason);
+    }
+
+    pub fn record_nearby_activity(&self) {
+        self.core.record_nearby_activity();
+    }
+
+    /// Host side: create the ephemeral offer the BLE link delivers to Android.
+    pub fn create_wifi_direct_offer(
+        &self,
+        host_ip: String,
+        port: u16,
+    ) -> Result<FfiWifiDirectOffer, FfiError> {
+        Ok(self.core.create_wifi_direct_offer(host_ip, port)?.into())
+    }
+
+    pub fn wifi_direct_offer(&self) -> Option<FfiWifiDirectOffer> {
+        self.core.wifi_direct_offer().map(FfiWifiDirectOffer::from)
+    }
+
+    pub fn clear_wifi_direct_offer(&self) {
+        self.core.clear_wifi_direct_offer();
+    }
+
+    /// Attach the GATT link. Outgoing packets arrive via `on_nearby_chunk`.
+    pub fn nearby_attach(&self, mtu: u16, peer_hint: Option<String>) -> Result<(), FfiError> {
+        self.core.nearby_attach(mtu, peer_hint)?;
+        Ok(())
+    }
+
+    pub fn nearby_receive(&self, packet: Vec<u8>) -> Result<(), FfiError> {
+        self.core.nearby_receive(&packet)?;
+        Ok(())
+    }
+
+    pub fn nearby_detach(&self) {
+        self.core.nearby_detach();
+    }
+
+    pub fn nearby_ready(&self) -> bool {
+        self.core.nearby_ready()
+    }
+
+    pub fn nearby_badge(&self) -> Vec<u8> {
+        self.core.nearby_badge().to_vec()
+    }
+
+    pub fn nearby_send_offer(&self, offer: FfiWifiDirectOffer) -> bool {
+        self.core.nearby_send_offer(&offer.into())
     }
 }
 

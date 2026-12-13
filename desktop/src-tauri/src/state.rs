@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use airloom_core::{
     AirLoomCore, CoreCallbacks, CoreConfig, ImageTarget, NotificationMsg, PeerSnapshot,
-    RelaySetting, TransferState, TransferUpdate,
+    RelaySetting, TransferState, TransferUpdate, WifiDirectOffer,
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -440,5 +440,18 @@ impl CoreCallbacks for DesktopCallbacks {
                 },
             );
         }
+    }
+
+    fn on_nearby_chunk(&self, data: Vec<u8>) {
+        if !crate::nearby::send_chunk(&data) {
+            crate::nearby::note("debug", "BLE chunk dropped: no GATT client");
+        }
+    }
+
+    fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
+        crate::nearby::note(
+            "debug",
+            format!("peer offered Wi-Fi Direct {}:{}", offer.host_ip, offer.port),
+        );
     }
 }

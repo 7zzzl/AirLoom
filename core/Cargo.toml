@@ -18,6 +18,8 @@ cli = ["uniffi/cli"]
 async-compat = { version = "0.2", features = ["multi-thread"] }
 async-trait = "0.1"
 base64 = "0.22"
+chacha20poly1305 = "0.10"
+curve25519-dalek = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
@@ -29,6 +31,7 @@ sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 uniffi = { version = "0.33", features = ["tokio"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

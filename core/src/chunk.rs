@@ -93,7 +93,9 @@ impl ChunkSender {
         W: AsyncWrite + Unpin + ?Sized,
     {
         if start_offset > total {
-            return Err(CoreError::Transfer("start offset beyond file length".into()));
+            return Err(CoreError::Transfer(
+                "start offset beyond file length".into(),
+            ));
         }
         let mut offset = start_offset;
         while offset < total {
@@ -205,7 +207,9 @@ mod tests {
     async fn streaming_roundtrip_with_progress() {
         let dir = tempfile::tempdir().unwrap();
         let src_path = dir.path().join("src.bin");
-        let payload: Vec<u8> = (0..(CHUNK_SIZE * 2 + 77)).map(|i| (i % 253) as u8).collect();
+        let payload: Vec<u8> = (0..(CHUNK_SIZE * 2 + 77))
+            .map(|i| (i % 253) as u8)
+            .collect();
         std::fs::write(&src_path, &payload).unwrap();
         let whole: [u8; 32] = Sha256::digest(&payload).into();
 
@@ -220,13 +224,7 @@ mod tests {
         let mut sent = 0u64;
         let mut got = 0u64;
 
-        let send_fut = sender.send(
-            &mut tx,
-            0,
-            payload.len() as u64,
-            &control,
-            |n| sent = n,
-        );
+        let send_fut = sender.send(&mut tx, 0, payload.len() as u64, &control, |n| sent = n);
         let recv_fut = receiver.receive(&mut rx, &control, |n| got = n);
         let (send_res, recv_res) = tokio::join!(send_fut, recv_fut);
         send_res.unwrap();
@@ -256,10 +254,9 @@ mod tests {
 
         let (mut tx, mut rx) = tokio::io::duplex(256 * 1024);
         let mut sender = ChunkSender::open(&src_path).await.unwrap();
-        let mut receiver =
-            ChunkReceiver::open(&dst_path, payload.len() as u64, CHUNK_SIZE as u64)
-                .await
-                .unwrap();
+        let mut receiver = ChunkReceiver::open(&dst_path, payload.len() as u64, CHUNK_SIZE as u64)
+            .await
+            .unwrap();
         let control = TransferControl::new();
 
         let send_fut = sender.send(

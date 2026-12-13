@@ -4,7 +4,11 @@
 //! talks to [`Transport`] / [`ConnectionHandle`], so Bluetooth and Wi-Fi Direct
 //! backends can be added later without touching sync, file, or FFI code.
 
+pub mod ble;
+pub mod ble_link;
 pub mod iroh;
+pub mod router;
+pub mod wifidirect;
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,7 +19,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::error::Result;
 
+pub use ble::{BleFragmenter, BleReassembler};
+pub use ble_link::BleLink;
 pub use iroh::IrohTransport;
+pub use router::{NearbyRoute, RouterAction, RouterEvent, SmartRouter};
+pub use wifidirect::WifiDirectOffer;
 
 /// A peer's public identity (iroh endpoint id / Ed25519 public key).
 pub type NodeId = ::iroh::EndpointId;
@@ -51,6 +59,10 @@ pub enum ChannelKind {
     RemoteP2p,
     /// Traffic relayed through an iroh relay (no direct path yet).
     Relay,
+    /// Connected over BLE GATT (control, text, notifications).
+    Bluetooth,
+    /// On-demand Wi-Fi Direct data channel.
+    WifiDirect,
     /// Connection is not carrying traffic (waiting / reconnecting).
     Standby,
 }
@@ -62,6 +74,8 @@ impl ChannelKind {
             ChannelKind::Lan => "局域网",
             ChannelKind::RemoteP2p => "远程 P2P",
             ChannelKind::Relay => "中继",
+            ChannelKind::Bluetooth => "蓝牙",
+            ChannelKind::WifiDirect => "Wi-Fi Direct",
             ChannelKind::Standby => "待命",
         }
     }
@@ -149,7 +163,10 @@ mod tests {
         assert_eq!(ChannelKind::Lan.label(), "局域网");
         assert_eq!(ChannelKind::RemoteP2p.label(), "远程 P2P");
         assert_eq!(ChannelKind::Standby.label(), "待命");
+        assert_eq!(ChannelKind::Bluetooth.label(), "蓝牙");
+        assert_eq!(ChannelKind::WifiDirect.label(), "Wi-Fi Direct");
         assert!(!ChannelKind::Standby.is_online());
         assert!(ChannelKind::Relay.is_online());
+        assert!(ChannelKind::Bluetooth.is_online());
     }
 }

@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use base64::Engine as _;
@@ -19,9 +19,8 @@ use tokio::time::timeout;
 use crate::chunk::{ChunkReceiver, ChunkSender, TransferControl};
 use crate::error::{CoreError, Result};
 use crate::files::{align_offset, FileAccess, OutputDir};
-use crate::pairing::{
-    PairingManager, PairingPayload, TrustStore, TrustedPeer, DEFAULT_CODE_TTL,
-};
+use crate::logging;
+use crate::pairing::{PairingManager, PairingPayload, TrustStore, TrustedPeer, DEFAULT_CODE_TTL};
 use crate::protocol::{
     now_ms, read_frame, read_json_frame, write_frame, write_json_frame, ClipboardImageMeta,
     ClipboardTextMsg, DeleteRequestMsg, DirListRequestMsg, FileAckMsg, FileEndMsg, FileEntry,
@@ -31,9 +30,13 @@ use crate::protocol::{
     MAX_CLIPBOARD_IMAGE, MAX_CLIPBOARD_TEXT, MAX_REL_PATH, PROTOCOL_VERSION,
 };
 use crate::sync::{clipboard_hash_text, ClipboardDeduper, NotificationDeduper};
-use crate::transport::iroh::{parse_node_id, IrohConfig as IrohEndpointConfig, IrohTransport, RelayConfig as IrohRelayConfig};
-use crate::transport::{BiStream, ChannelKind, ConnectionHandle, NodeId, Transport};
-use crate::logging;
+use crate::transport::iroh::{
+    parse_node_id, IrohConfig as IrohEndpointConfig, IrohTransport, RelayConfig as IrohRelayConfig,
+};
+use crate::transport::{
+    BiStream, BleLink, ChannelKind, ConnectionHandle, NearbyRoute, NodeId, RouterAction,
+    RouterEvent, SmartRouter, Transport, WifiDirectOffer,
+};
 use crate::{log_debug, log_info, log_warn};
 
 /// Heartbeat cadence for liveness and channel refresh.
@@ -155,6 +158,12 @@ pub struct StatusSnapshot {
     pub trusted_peers: usize,
     pub relay_configured: bool,
     pub output_dir: String,
+    /// BLE GATT control link is connected.
+    pub ble_connected: bool,
+    /// On-demand Wi-Fi Direct data channel is live.
+    pub wifi_direct_active: bool,
+    /// Wi-Fi Direct is being established or torn down.
+    pub nearby_state: String,
 }
 
 /// Host callbacks. Called from background tasks; hosts must marshal to their UI
@@ -163,8 +172,19 @@ pub trait CoreCallbacks: Send + Sync {
     fn on_peer_state(&self, peer: Option<PeerSnapshot>);
     fn on_clipboard_text(&self, text: String);
     fn on_notification(&self, notification: NotificationMsg);
-    fn on_image(&self, target: ImageTarget, format: String, bytes: Vec<u8>, saved_path: Option<String>);
+    fn on_image(
+        &self,
+        target: ImageTarget,
+        format: String,
+        bytes: Vec<u8>,
+        saved_path: Option<String>,
+    );
     fn on_transfer(&self, update: TransferUpdate);
+    /// One GATT packet to write to the phone. Hosts ignore this when no BLE
+    /// peripheral/central is active.
+    fn on_nearby_chunk(&self, _data: Vec<u8>) {}
+    /// Android receives the host's ephemeral Wi-Fi Direct offer here.
+    fn on_wifi_direct_offer(&self, _offer: WifiDirectOffer) {}
 }
 
 struct ReconnectTarget {
@@ -199,6 +219,10 @@ pub struct AirLoomCore {
     files: FileAccess,
     output: OutputDir,
     state: Mutex<State>,
+    nearby: Mutex<SmartRouter>,
+    nearby_offer: Mutex<Option<WifiDirectOffer>>,
+    nearby_link: Mutex<Option<BleLink>>,
+    identity_secret: [u8; 32],
     callbacks: Mutex<Option<Arc<dyn CoreCallbacks>>>,
     shutdown: AtomicBool,
 }
@@ -211,6 +235,7 @@ impl AirLoomCore {
 
         std::fs::create_dir_all(&config.data_dir)?;
         let secret = load_or_create_identity(&config.data_dir)?;
+        let secret_bytes = secret.to_bytes();
 
         let relay = match &config.relay {
             RelaySetting::Disabled => IrohRelayConfig::Disabled,
@@ -223,9 +248,8 @@ impl AirLoomCore {
             relay,
             alpn: vec![ALPN.to_vec()],
         };
-        let transport = Arc::new(
-            IrohTransport::bind(config.device_name.clone(), endpoint_config).await?,
-        );
+        let transport =
+            Arc::new(IrohTransport::bind(config.device_name.clone(), endpoint_config).await?);
 
         let trust = TrustStore::load(config.data_dir.join("trusted_peers.json"))?;
         let files = if config.roots.is_empty() {
@@ -254,6 +278,10 @@ impl AirLoomCore {
                 controls: HashMap::new(),
                 reconnect: None,
             }),
+            nearby: Mutex::new(SmartRouter::new()),
+            nearby_offer: Mutex::new(None),
+            nearby_link: Mutex::new(None),
+            identity_secret: secret_bytes,
             callbacks: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         });
@@ -268,6 +296,7 @@ impl AirLoomCore {
 
         spawn_accept_loop(Arc::downgrade(&core));
         start_heartbeat(Arc::downgrade(&core));
+        start_nearby_timer(Arc::downgrade(&core));
         Ok(core)
     }
 
@@ -288,7 +317,14 @@ impl AirLoomCore {
     pub fn channel(&self) -> ChannelKind {
         let state = self.lock_state();
         if state.session.is_some() {
-            state.channel
+            return state.channel;
+        }
+        drop(state);
+        let nearby = self.lock_nearby();
+        if nearby.wifi_direct_active() {
+            ChannelKind::WifiDirect
+        } else if nearby.ble_connected() {
+            ChannelKind::Bluetooth
         } else {
             ChannelKind::Standby
         }
@@ -330,6 +366,22 @@ impl AirLoomCore {
     }
 
     pub fn status(&self) -> StatusSnapshot {
+        let (ble_connected, wifi_direct_active, nearby_state) = {
+            let nearby = self.lock_nearby();
+            (
+                nearby.ble_connected(),
+                nearby.wifi_direct_active(),
+                if nearby.wifi_direct_starting() {
+                    "connecting".to_string()
+                } else if nearby.wifi_direct_active() {
+                    "active".to_string()
+                } else if nearby.ble_connected() {
+                    "ble".to_string()
+                } else {
+                    "idle".to_string()
+                },
+            )
+        };
         let state = self.lock_state();
         let peer = self.peer_snapshot_locked(&state);
         StatusSnapshot {
@@ -345,13 +397,427 @@ impl AirLoomCore {
                 .unwrap_or_else(|| ChannelKind::Standby.label().to_string()),
             peer,
             trusted_peers: self.trust.len(),
-            relay_configured: matches!(self.config.relay, RelaySetting::Custom(_) | RelaySetting::Default),
+            relay_configured: matches!(
+                self.config.relay,
+                RelaySetting::Custom(_) | RelaySetting::Default
+            ),
             output_dir: self.output.root().display().to_string(),
+            ble_connected,
+            wifi_direct_active,
+            nearby_state,
         }
     }
 
     pub fn trusted_peers(&self) -> Vec<TrustedPeer> {
         self.trust.peers()
+    }
+
+    // -- near-field routing --------------------------------------------------
+
+    /// Pre-warm Wi-Fi Direct. Called when the file card opens or a file is
+    /// dragged into the window; returns true when a setup was requested.
+    pub fn prepare_high_speed_channel(&self) -> bool {
+        let prepared = self.prepare_high_speed_local();
+        // The phone asks the host to start its access point over the encrypted
+        // BLE control link; the host's offer comes back on the same link.
+        if self.nearby_ready() {
+            self.nearby_send_json(serde_json::json!({ "t": "prepare" }));
+        }
+        prepared
+    }
+
+    fn prepare_high_speed_local(&self) -> bool {
+        let (prepared, actions) = {
+            let mut nearby = self.lock_nearby();
+            let prepared = nearby.prepare_high_speed(Instant::now());
+            (prepared, nearby.drain_actions())
+        };
+        self.apply_nearby_actions(actions);
+        prepared
+    }
+
+    pub fn set_ble_connected(&self, connected: bool) {
+        let actions = {
+            let mut nearby = self.lock_nearby();
+            nearby.on_event(
+                if connected {
+                    RouterEvent::BleConnected
+                } else {
+                    RouterEvent::BleDisconnected
+                },
+                Instant::now(),
+            );
+            nearby.drain_actions()
+        };
+        self.apply_nearby_actions(actions);
+    }
+
+    pub fn set_wifi_direct_ready(&self) {
+        let actions = {
+            let mut nearby = self.lock_nearby();
+            nearby.on_event(RouterEvent::WifiDirectReady, Instant::now());
+            nearby.drain_actions()
+        };
+        self.apply_nearby_actions(actions);
+    }
+
+    pub fn set_wifi_direct_failed(&self, reason: impl Into<String>) {
+        let actions = {
+            let mut nearby = self.lock_nearby();
+            nearby.on_event(RouterEvent::WifiDirectFailed(reason.into()), Instant::now());
+            nearby.drain_actions()
+        };
+        self.apply_nearby_actions(actions);
+    }
+
+    pub fn record_nearby_activity(&self) {
+        let mut nearby = self.lock_nearby();
+        nearby.on_event(RouterEvent::Activity, Instant::now());
+        let _ = nearby.drain_actions();
+    }
+
+    /// True while remote iroh heartbeats should be suppressed (BLE/WFD active).
+    pub fn nearby_iroh_suspended(&self) -> bool {
+        self.lock_nearby().iroh_suspended()
+    }
+
+    /// Generate and retain the ephemeral credentials the Windows host publishes.
+    pub fn create_wifi_direct_offer(
+        &self,
+        host_ip: impl Into<String>,
+        port: u16,
+    ) -> Result<WifiDirectOffer> {
+        let offer = WifiDirectOffer::generate(host_ip, port)?;
+        *self.nearby_offer.lock().unwrap_or_else(|e| e.into_inner()) = Some(offer.clone());
+        Ok(offer)
+    }
+
+    pub fn wifi_direct_offer(&self) -> Option<WifiDirectOffer> {
+        self.nearby_offer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn clear_wifi_direct_offer(&self) {
+        *self.nearby_offer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    // -- BLE control link ----------------------------------------------------
+
+    /// Attaches a freshly connected GATT client. Android passes the trusted
+    /// host id so it can send the authenticated hello immediately; Windows
+    /// (host role) passes `None` and answers the phone's hello.
+    pub fn nearby_attach(&self, mtu: u16, peer_hint: Option<String>) -> Result<Vec<Vec<u8>>> {
+        let local: NodeId = self.local_id();
+        let mut link = BleLink::new(local, self.identity_secret, mtu as usize);
+        let mut out = Vec::new();
+        if let Some(ref hint) = peer_hint {
+            let peer: NodeId = hint
+                .parse()
+                .map_err(|e| CoreError::protocol(format!("bad BLE peer id: {e}")))?;
+            if !self.trust.is_trusted(&peer) {
+                return Err(CoreError::Unauthorized(format!(
+                    "BLE peer {} is not paired",
+                    hint
+                )));
+            }
+            out.extend(link.hello(peer)?);
+        }
+        if let Ok(peer) = peer_hint.as_deref().unwrap_or_default().parse::<NodeId>() {
+            self.ensure_nearby_peer(peer);
+        }
+        *self.nearby_link.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+        self.set_ble_connected(true);
+        let packets = out.clone();
+        for packet in &packets {
+            self.emit_nearby_chunk(packet.clone());
+        }
+        Ok(out)
+    }
+
+    /// Feeds one GATT packet and applies any completed control message.
+    pub fn nearby_receive(&self, packet: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let (out, rx) = {
+            let mut slot = self.nearby_link.lock().unwrap_or_else(|e| e.into_inner());
+            let link = slot
+                .as_mut()
+                .ok_or_else(|| CoreError::protocol("BLE link is not attached"))?;
+            let (rx, out) = link.receive(packet)?;
+            (out, rx)
+        };
+        if rx.became_ready {
+            let peer = self
+                .nearby_link
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|link| link.peer());
+            if let Some(peer) = peer {
+                self.ensure_nearby_peer(peer);
+            }
+            self.set_ble_connected(true);
+            log_info!("nearby", "BLE control link authenticated");
+            // A file card may have warmed the access point before the phone
+            // connected. Deliver that pending offer as soon as BLE is ready.
+            if let Some(offer) = self.wifi_direct_offer() {
+                self.nearby_send_offer(&offer);
+            }
+        }
+        for packet in &out {
+            self.emit_nearby_chunk(packet.clone());
+        }
+        if let Some(payload) = rx.payload {
+            self.handle_nearby_payload(&payload)?;
+        }
+        Ok(out)
+    }
+
+    /// Returns true once the phone proved possession of the paired identity.
+    pub fn nearby_ready(&self) -> bool {
+        self.nearby_link
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|link| link.is_ready())
+            .unwrap_or(false)
+    }
+
+    /// True while the on-demand Wi-Fi Direct data channel is live.
+    pub fn wifi_direct_active(&self) -> bool {
+        self.lock_nearby().wifi_direct_active()
+    }
+
+    /// Stable, non-identifying advertisement badge derived from the node id.
+    /// A paired phone can recompute it from the trusted host id without any
+    /// extra secret, while plaintext device names never leave the host.
+    pub fn nearby_badge(&self) -> [u8; 8] {
+        use sha2::{Digest, Sha256};
+        let id = self.local_id().to_string();
+        let mut hasher = Sha256::new();
+        hasher.update(b"airloom-ble-badge-v1");
+        hasher.update(id.as_bytes());
+        let digest = hasher.finalize();
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&digest[..8]);
+        out
+    }
+
+    pub fn nearby_detach(&self) {
+        if let Some(mut link) = self
+            .nearby_link
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            link.reset();
+        }
+        self.set_ble_connected(false);
+    }
+
+    /// Sends clipboard text over BLE. Returns false when the link is not ready
+    /// (the caller should fall back to iroh).
+    pub fn nearby_send_text(&self, text: &str) -> bool {
+        self.nearby_send_json(serde_json::json!({ "t": "text", "text": text }))
+    }
+
+    pub fn nearby_send_notification(&self, notification: &NotificationMsg) -> bool {
+        let value = serde_json::json!({
+            "t": "notify",
+            "package": notification.package.clone(),
+            "app_name": notification.app_name.clone(),
+            "title": notification.title.clone(),
+            "body": notification.body.clone(),
+            "posted_ms": notification.posted_ms,
+        });
+        self.nearby_send_json(value)
+    }
+
+    pub fn nearby_send_offer(&self, offer: &WifiDirectOffer) -> bool {
+        self.nearby_send_json(serde_json::json!({
+            "t": "offer",
+            "ssid": offer.ssid,
+            "passphrase": offer.passphrase,
+            "host_ip": offer.host_ip,
+            "port": offer.port,
+            "token": offer.token,
+            "expires_ms": offer.expires_ms,
+        }))
+    }
+
+    fn nearby_send_json(&self, value: serde_json::Value) -> bool {
+        let bytes = match serde_json::to_vec(&value) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                log_warn!("nearby", "serializing BLE payload failed: {err}");
+                return false;
+            }
+        };
+        let out = {
+            let mut slot = self.nearby_link.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(link) = slot.as_mut() else {
+                return false;
+            };
+            match link.send(&bytes) {
+                Ok(out) => out,
+                Err(err) => {
+                    log_warn!("nearby", "BLE send failed: {err}");
+                    return false;
+                }
+            }
+        };
+        self.record_tx(bytes.len() as u64);
+        for packet in out {
+            self.emit_nearby_chunk(packet);
+        }
+        true
+    }
+
+    fn emit_nearby_chunk(&self, data: Vec<u8>) {
+        if let Some(cb) = self.callbacks() {
+            cb.on_nearby_chunk(data);
+        }
+    }
+
+    fn handle_nearby_payload(&self, payload: &[u8]) -> Result<()> {
+        let value: serde_json::Value = serde_json::from_slice(payload)?;
+        let kind = value.get("t").and_then(|v| v.as_str()).unwrap_or_default();
+        self.record_rx(payload.len() as u64);
+        self.record_nearby_activity();
+        match kind {
+            "text" => {
+                let text = value
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if text.is_empty() {
+                    return Ok(());
+                }
+                let _ = self.clipboard.filter_once(clipboard_hash_text(&text));
+                if let Some(cb) = self.callbacks() {
+                    cb.on_clipboard_text(text);
+                }
+            }
+            "notify" => {
+                let notification: NotificationMsg = serde_json::from_value(value)?;
+                if !self.notifications.admit(&notification.dedup_key()) {
+                    return Ok(());
+                }
+                if let Some(cb) = self.callbacks() {
+                    cb.on_notification(notification);
+                }
+            }
+            "offer" => {
+                let offer: WifiDirectOffer = serde_json::from_value(value)?;
+                if !offer.is_expired(now_ms()) {
+                    if let Some(cb) = self.callbacks() {
+                        cb.on_wifi_direct_offer(offer);
+                    }
+                }
+            }
+            "prepare" => {
+                self.prepare_high_speed_local();
+            }
+            "ping" => {}
+            other => log_debug!("nearby", "ignoring unknown BLE message type {other}"),
+        }
+        Ok(())
+    }
+
+    fn lock_nearby(&self) -> std::sync::MutexGuard<'_, SmartRouter> {
+        self.nearby.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn on_iroh_channel(&self, channel: ChannelKind) {
+        let actions = {
+            let mut nearby = self.lock_nearby();
+            nearby.on_event(RouterEvent::IrohChannel(channel), Instant::now());
+            nearby.drain_actions()
+        };
+        self.apply_nearby_actions(actions);
+    }
+
+    fn tick_nearby(&self) {
+        let actions = {
+            let mut nearby = self.lock_nearby();
+            nearby.tick(Instant::now());
+            nearby.drain_actions()
+        };
+        self.apply_nearby_actions(actions);
+    }
+
+    fn apply_nearby_actions(&self, actions: Vec<RouterAction>) {
+        for action in actions {
+            match action {
+                RouterAction::RouteChanged(route) => self.apply_nearby_route(route),
+                RouterAction::SuspendIrohRemote => {
+                    log_info!(
+                        "nearby",
+                        "BLE/Wi-Fi Direct active; remote iroh heartbeat paused"
+                    )
+                }
+                RouterAction::ResumeIrohRemote => {
+                    log_info!("nearby", "near-field idle; remote iroh heartbeat resumed")
+                }
+                RouterAction::StartWifiDirect => {
+                    log_info!("nearby", "requesting on-demand Wi-Fi Direct setup")
+                }
+                RouterAction::StopWifiDirect => {
+                    log_info!("nearby", "stopping Wi-Fi Direct and releasing its radio")
+                }
+                RouterAction::FallbackToIroh(reason) => {
+                    log_warn!("nearby", "falling back to iroh: {}", reason)
+                }
+                RouterAction::Diagnostic(message) => log_info!("nearby", "{}", message),
+            }
+        }
+    }
+
+    /// A BLE-authenticated phone is a paired, online peer even when no iroh
+    /// session exists (for example after a cold start away from Wi-Fi).
+    fn ensure_nearby_peer(&self, node_id: NodeId) {
+        let name = self
+            .trust
+            .peers()
+            .into_iter()
+            .find(|p| p.node_id == node_id.to_string())
+            .map(|p| p.device_name)
+            .unwrap_or_else(|| "手机".to_string());
+        let mut state = self.lock_state();
+        let same = state
+            .peer
+            .as_ref()
+            .map(|p| p.node_id == node_id.to_string())
+            .unwrap_or(false);
+        if same {
+            return;
+        }
+        state.peer = Some(PeerSnapshot {
+            node_id: node_id.to_string(),
+            device_name: name,
+            online: true,
+            channel: ChannelKind::Bluetooth,
+            channel_label: ChannelKind::Bluetooth.label().to_string(),
+        });
+    }
+
+    fn apply_nearby_route(&self, route: NearbyRoute) {
+        let channel = route.channel();
+        let changed = {
+            let mut state = self.lock_state();
+            let changed = state.channel != channel;
+            state.channel = channel;
+            if let Some(peer) = state.peer.as_mut() {
+                peer.channel = channel;
+                peer.channel_label = channel.label().to_string();
+                peer.online = true;
+            }
+            changed
+        };
+        if changed {
+            self.notify_peer_state();
+        }
     }
 
     pub fn transfers(&self) -> Vec<TransferUpdate> {
@@ -400,7 +866,12 @@ impl AirLoomCore {
             )
             .await;
         if result.is_err() {
-            log_warn!("pairing", "pairing with {} failed: {:?}", node, result.as_ref().err());
+            log_warn!(
+                "pairing",
+                "pairing with {} failed: {:?}",
+                node,
+                result.as_ref().err()
+            );
         }
         result
     }
@@ -418,7 +889,10 @@ impl AirLoomCore {
         }
         let target = {
             let state = self.lock_state();
-            state.reconnect.as_ref().map(|t| (t.node_id, t.addrs.clone(), t.relay.clone()))
+            state
+                .reconnect
+                .as_ref()
+                .map(|t| (t.node_id, t.addrs.clone(), t.relay.clone()))
         };
         let Some((node_id, addrs, relay)) = target else {
             log_debug!("pairing", "reconnect skipped: no cached peer address");
@@ -446,6 +920,10 @@ impl AirLoomCore {
             log_debug!("clipboard", "skipping echo of recent clipboard digest");
             return Ok(false);
         }
+        if self.nearby_send_text(text) {
+            log_debug!("clipboard", "text delivered over BLE control link");
+            return Ok(true);
+        }
         let conn = self.active_conn()?;
         let payload = serde_json::to_vec(&ClipboardTextMsg {
             text: text.to_string(),
@@ -459,6 +937,13 @@ impl AirLoomCore {
     pub async fn send_notification(&self, notification: &NotificationMsg) -> Result<bool> {
         if !self.notifications.admit(&notification.dedup_key()) {
             return Ok(false);
+        }
+        if notification.images.is_empty() && self.nearby_send_notification(notification) {
+            log_debug!(
+                "notifications",
+                "notification delivered over BLE control link"
+            );
+            return Ok(true);
         }
         let conn = self.active_conn()?;
         let payload = serde_json::to_vec(notification)?;
@@ -509,7 +994,9 @@ impl AirLoomCore {
             rel: rel.to_string(),
         };
         let payload = serde_json::to_vec(&req)?;
-        let reply: Reply<Vec<FileEntry>> = self.roundtrip(&conn, MsgKind::DirListRequest, &payload).await?;
+        let reply: Reply<Vec<FileEntry>> = self
+            .roundtrip(&conn, MsgKind::DirListRequest, &payload)
+            .await?;
         reply.into_result().map_err(CoreError::PathRejected)
     }
 
@@ -521,7 +1008,9 @@ impl AirLoomCore {
             rel: rel.to_string(),
         };
         let payload = serde_json::to_vec(&req)?;
-        let reply: Reply<ThumbnailData> = self.roundtrip(&conn, MsgKind::ThumbnailRequest, &payload).await?;
+        let reply: Reply<ThumbnailData> = self
+            .roundtrip(&conn, MsgKind::ThumbnailRequest, &payload)
+            .await?;
         let data = reply.into_result().map_err(CoreError::Transfer)?;
         data.to_bytes()
     }
@@ -572,7 +1061,9 @@ impl AirLoomCore {
         let src = self.files.resolve(root, rel)?;
         let meta = std::fs::metadata(&src)?;
         if !meta.is_file() {
-            return Err(CoreError::Unsupported("only regular files can be sent".into()));
+            return Err(CoreError::Unsupported(
+                "only regular files can be sent".into(),
+            ));
         }
         let total = meta.len();
         let transfer_id = new_transfer_id();
@@ -590,7 +1081,14 @@ impl AirLoomCore {
         let result = self
             .push_file_inner(&conn, &src, root, rel, total, &transfer_id)
             .await;
-        self.finish_transfer(&transfer_id, &name, TransferDirection::Send, total, result.is_ok(), result.as_ref().err().map(|e| e.to_string()));
+        self.finish_transfer(
+            &transfer_id,
+            &name,
+            TransferDirection::Send,
+            total,
+            result.is_ok(),
+            result.as_ref().err().map(|e| e.to_string()),
+        );
         result.map(|_| transfer_id)
     }
 
@@ -661,7 +1159,12 @@ impl AirLoomCore {
     }
 
     /// Pulls a file from the peer into `dest_rel` under the output directory.
-    pub async fn fetch_file(self: &Arc<Self>, root: &str, rel: &str, dest_rel: &str) -> Result<String> {
+    pub async fn fetch_file(
+        self: &Arc<Self>,
+        root: &str,
+        rel: &str,
+        dest_rel: &str,
+    ) -> Result<String> {
         let conn = self.active_conn()?;
         let mut stream = conn.open_bi().await?;
         write_stream_type(&mut stream.send, StreamType::Data).await?;
@@ -693,10 +1196,7 @@ impl AirLoomCore {
             None,
         );
 
-        let resume = align_offset(
-            OutputDir::resume_offset(&dest_path),
-            CHUNK_SIZE as u64,
-        );
+        let resume = align_offset(OutputDir::resume_offset(&dest_path), CHUNK_SIZE as u64);
         let resume_msg = FileResumeMsg {
             start_offset: resume,
         };
@@ -716,7 +1216,9 @@ impl AirLoomCore {
                     None,
                 );
             };
-            receiver.receive(&mut stream.recv, &control, progress).await?;
+            receiver
+                .receive(&mut stream.recv, &control, progress)
+                .await?;
 
             let (kind, payload) = timeout(REQUEST_TIMEOUT, read_frame(&mut stream.recv)).await??;
             if kind != MsgKind::FileEnd {
@@ -803,12 +1305,21 @@ impl AirLoomCore {
 
     fn peer_snapshot_locked(&self, state: &State) -> Option<PeerSnapshot> {
         let peer = state.peer.as_ref()?;
-        let online = state
+        let iroh_online = state
             .session
             .as_ref()
             .map(|s| s.conn.is_online())
             .unwrap_or(false);
-        let channel = if online {
+        let (ble_online, wifi_direct) = {
+            let nearby = self.lock_nearby();
+            (nearby.ble_connected(), nearby.wifi_direct_active())
+        };
+        let online = iroh_online || ble_online || wifi_direct;
+        let channel = if wifi_direct {
+            ChannelKind::WifiDirect
+        } else if ble_online && state.channel != ChannelKind::Lan {
+            ChannelKind::Bluetooth
+        } else if online {
             state.channel
         } else {
             ChannelKind::Standby
@@ -885,6 +1396,9 @@ impl AirLoomCore {
         }
         drop(state);
         self.notify_peer_state();
+        if is_current {
+            self.on_iroh_channel(ChannelKind::Standby);
+        }
     }
 
     async fn dial_and_handshake(
@@ -895,7 +1409,10 @@ impl AirLoomCore {
         code: Option<String>,
     ) -> Result<()> {
         let effective_relay = relay.or_else(|| self.relay_url());
-        let conn = self.transport.connect(node_id, &addrs, effective_relay.as_deref()).await?;
+        let conn = self
+            .transport
+            .connect(node_id, &addrs, effective_relay.as_deref())
+            .await?;
         match self
             .handshake_as_dialer(&conn, code, addrs, effective_relay)
             .await
@@ -1092,7 +1609,10 @@ impl AirLoomCore {
             MsgKind::ThumbnailRequest => {
                 let req: ThumbnailRequestMsg = serde_json::from_slice(&payload)?;
                 let reply: Reply<ThumbnailData> =
-                    match self.files.thumbnail_jpeg(&req.root, &req.rel, crate::files::THUMB_SIZE) {
+                    match self
+                        .files
+                        .thumbnail_jpeg(&req.root, &req.rel, crate::files::THUMB_SIZE)
+                    {
                         Ok(bytes) => Reply::Ok(ThumbnailData::new_jpeg(&bytes)),
                         Err(err) => Reply::Err(err.to_string()),
                     };
@@ -1232,7 +1752,9 @@ impl AirLoomCore {
             );
         };
         let outcome = async {
-            receiver.receive(&mut stream.recv, &control, progress).await?;
+            receiver
+                .receive(&mut stream.recv, &control, progress)
+                .await?;
             let (kind, payload) = read_frame(&mut stream.recv).await?;
             if kind != MsgKind::FileEnd {
                 return Err(CoreError::protocol("expected file end"));
@@ -1272,9 +1794,7 @@ impl AirLoomCore {
     }
 
     async fn serve_pull_file(&self, mut stream: BiStream, req: PullFileRequestMsg) -> Result<()> {
-        let result = self
-            .serve_pull_file_inner(&mut stream, &req)
-            .await;
+        let result = self.serve_pull_file_inner(&mut stream, &req).await;
         if let Err(err) = &result {
             log_warn!("files", "pull request {} failed: {err}", req.rel);
             let ack: Reply<FileAckMsg> = Reply::Err(err.to_string());
@@ -1295,7 +1815,9 @@ impl AirLoomCore {
         let src = self.files.resolve(&req.root, &req.rel)?;
         let meta = std::fs::metadata(&src)?;
         if !meta.is_file() {
-            return Err(CoreError::Unsupported("only regular files can be served".into()));
+            return Err(CoreError::Unsupported(
+                "only regular files can be served".into(),
+            ));
         }
         let total = meta.len();
         let transfer_id = new_transfer_id();
@@ -1490,21 +2012,7 @@ impl AirLoomCore {
     fn refresh_channel(&self) {
         let conn = self.active_conn().ok();
         let Some(conn) = conn else { return };
-        let channel = conn.channel();
-        let changed = {
-            let mut state = self.lock_state();
-            let changed = state.channel != channel;
-            state.channel = channel;
-            if let Some(peer) = state.peer.as_mut() {
-                peer.channel = channel;
-                peer.channel_label = channel.label().to_string();
-                peer.online = true;
-            }
-            changed
-        };
-        if changed {
-            self.notify_peer_state();
-        }
+        self.on_iroh_channel(conn.channel());
     }
 
     /// Stops the endpoint and closes the session.
@@ -1541,7 +2049,11 @@ fn load_or_create_identity(data_dir: &Path) -> Result<iroh::SecretKey> {
     }
     let secret = iroh::SecretKey::generate();
     std::fs::write(&path, hex::encode(secret.to_bytes()))?;
-    log_info!("identity", "created new node identity at {}", path.display());
+    log_info!(
+        "identity",
+        "created new node identity at {}",
+        path.display()
+    );
     Ok(secret)
 }
 
@@ -1581,12 +2093,27 @@ fn start_heartbeat(core: Weak<AirLoomCore>) {
                 break;
             }
             if let Ok(conn) = strong.active_conn() {
-                let hb = HeartbeatMsg { sent_ms: now_ms() };
-                if let Ok(payload) = serde_json::to_vec(&hb) {
-                    let _ = send_message(&conn, MsgKind::Heartbeat, &payload).await;
+                if !strong.nearby_iroh_suspended() || conn.channel() == ChannelKind::Lan {
+                    let hb = HeartbeatMsg { sent_ms: now_ms() };
+                    if let Ok(payload) = serde_json::to_vec(&hb) {
+                        let _ = send_message(&conn, MsgKind::Heartbeat, &payload).await;
+                    }
                 }
                 strong.refresh_channel();
             }
+        }
+    });
+}
+
+fn start_nearby_timer(core: Weak<AirLoomCore>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let Some(strong) = core.upgrade() else { break };
+            if strong.is_shutdown() {
+                break;
+            }
+            strong.tick_nearby();
         }
     });
 }
@@ -1628,8 +2155,8 @@ fn new_transfer_id() -> String {
 }
 
 fn parse_hex32(raw: &str) -> Result<[u8; 32]> {
-    let bytes = hex::decode(raw.trim())
-        .map_err(|e| CoreError::Transfer(format!("bad sha256 hex: {e}")))?;
+    let bytes =
+        hex::decode(raw.trim()).map_err(|e| CoreError::Transfer(format!("bad sha256 hex: {e}")))?;
     if bytes.len() != 32 {
         return Err(CoreError::Transfer("sha256 must be 32 bytes".into()));
     }
@@ -1652,7 +2179,13 @@ fn sanitize_file_name(raw: &str) -> String {
         .unwrap_or_else(|| "clipboard".to_string());
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = cleaned.trim_matches('.').to_string();
     if trimmed.is_empty() {
@@ -1678,7 +2211,9 @@ fn sanitize_extension(format: &str) -> String {
 
 #[cfg(test)]
 fn base64_len(bytes: &[u8]) -> usize {
-    base64::engine::general_purpose::STANDARD.encode(bytes).len()
+    base64::engine::general_purpose::STANDARD
+        .encode(bytes)
+        .len()
 }
 
 #[cfg(test)]
@@ -1716,7 +2251,10 @@ mod tests {
     fn device_name_limits_are_documented() {
         assert!(crate::protocol::MAX_DEVICE_NAME >= 32);
         assert!(CHUNK_SIZE >= 1024 * 1024);
-        assert_eq!(base64::engine::general_purpose::STANDARD.encode(b"hi"), "aGk=");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD.encode(b"hi"),
+            "aGk="
+        );
     }
 
     #[tokio::test]
@@ -1736,7 +2274,10 @@ mod tests {
         let payload = core.pairing_payload().unwrap();
         assert_eq!(payload.device_name, "Test Node");
         assert!(payload.validate().is_ok());
-        assert!(payload.encode().unwrap().starts_with(crate::pairing::PAYLOAD_PREFIX));
+        assert!(payload
+            .encode()
+            .unwrap()
+            .starts_with(crate::pairing::PAYLOAD_PREFIX));
         core.shutdown().await;
     }
 }

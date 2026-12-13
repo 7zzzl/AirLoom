@@ -67,6 +67,7 @@ pub enum MsgKind {
     ClipboardText = 0x03,
     Notification = 0x04,
     TransferControl = 0x05,
+    WifiDirectOffer = 0x06,
 
     // Data stream.
     ClipboardImageMeta = 0x10,
@@ -99,6 +100,7 @@ impl MsgKind {
             0x03 => Some(MsgKind::ClipboardText),
             0x04 => Some(MsgKind::Notification),
             0x05 => Some(MsgKind::TransferControl),
+            0x06 => Some(MsgKind::WifiDirectOffer),
             0x10 => Some(MsgKind::ClipboardImageMeta),
             0x11 => Some(MsgKind::DirListRequest),
             0x12 => Some(MsgKind::DirListReply),
@@ -125,7 +127,8 @@ impl MsgKind {
             | MsgKind::Heartbeat
             | MsgKind::ClipboardText
             | MsgKind::Notification
-            | MsgKind::TransferControl => StreamType::Control,
+            | MsgKind::TransferControl
+            | MsgKind::WifiDirectOffer => StreamType::Control,
             _ => StreamType::Data,
         }
     }
@@ -308,6 +311,40 @@ pub struct HandshakeResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HeartbeatMsg {
     pub sent_ms: u64,
+}
+
+/// Ephemeral Wi-Fi Direct credentials sent over the BLE control link.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WifiDirectOfferMsg {
+    pub ssid: String,
+    pub passphrase: String,
+    pub host_ip: String,
+    pub port: u16,
+    pub token: String,
+    pub expires_ms: u64,
+}
+
+impl WifiDirectOfferMsg {
+    pub fn validate(&self, now_ms: u64) -> Result<()> {
+        if !(1..=32).contains(&self.ssid.len()) {
+            return Err(CoreError::protocol("Wi-Fi Direct SSID length is invalid"));
+        }
+        if !(8..=63).contains(&self.passphrase.len()) {
+            return Err(CoreError::protocol(
+                "Wi-Fi Direct passphrase length is invalid",
+            ));
+        }
+        if self.host_ip.parse::<std::net::IpAddr>().is_err() || self.port == 0 {
+            return Err(CoreError::protocol("Wi-Fi Direct endpoint is invalid"));
+        }
+        if self.token.len() < 32 {
+            return Err(CoreError::protocol("Wi-Fi Direct token is too short"));
+        }
+        if now_ms >= self.expires_ms {
+            return Err(CoreError::protocol("Wi-Fi Direct offer expired"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

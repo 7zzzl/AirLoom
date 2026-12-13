@@ -20,7 +20,19 @@ import com.airloom.app.ui.AirLoomRoot
 import com.airloom.app.ui.theme.AirLoomTheme
 
 class MainActivity : ComponentActivity() {
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            if (result[Manifest.permission.BLUETOOTH_SCAN] == true ||
+                result[Manifest.permission.BLUETOOTH_CONNECT] == true
+            ) {
+                runCatching {
+                    startService(
+                        Intent(this, AirLoomService::class.java)
+                            .setAction(AirLoomService.ACTION_NEARBY),
+                    )
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Hard light-only app, regardless of the system dark theme (SPEC.md).
@@ -55,6 +67,13 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT < 29) {
                 needed += Manifest.permission.WRITE_EXTERNAL_STORAGE
             }
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            needed += Manifest.permission.BLUETOOTH_SCAN
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            needed += Manifest.permission.NEARBY_WIFI_DEVICES
         }
         needed += Manifest.permission.CAMERA
         val missing = needed.filter {

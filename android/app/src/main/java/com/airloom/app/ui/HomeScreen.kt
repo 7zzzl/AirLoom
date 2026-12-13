@@ -105,6 +105,7 @@ import com.airloom.app.data.AppSettings
 import com.airloom.app.data.FeedItem
 import com.airloom.app.sync.ClipboardBridge
 import com.airloom.app.sync.CoreHolder
+import com.airloom.app.sync.NearbyLink
 import com.airloom.app.ui.theme.AirBlue
 import com.airloom.app.ui.theme.AirBlueBadge
 import com.airloom.app.ui.theme.AirBlueSoft
@@ -1292,7 +1293,10 @@ private fun FileHeroCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .clickable {
+                    expanded = !expanded
+                    if (expanded) NearbyLink.prepareHighSpeed()
+                }
                 .padding(15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1333,7 +1337,10 @@ private fun FileHeroCard(
                     .background(AirCard)
                     .border(1.dp, AirHairline, RoundedCornerShape(12.dp))
                     .clickable {
-                        if (!expanded) expanded = true
+                        if (!expanded) {
+                            expanded = true
+                            NearbyLink.prepareHighSpeed()
+                        }
                         uploadLauncher.launch(arrayOf("*/*"))
                     },
                 contentAlignment = Alignment.Center,

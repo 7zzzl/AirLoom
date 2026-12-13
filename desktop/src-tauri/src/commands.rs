@@ -493,6 +493,21 @@ pub fn power_status(app: AppHandle) -> PowerStatus {
     app.state::<AppState>().power.status()
 }
 
+/// UI hook: opening the file card or dragging files calls this before the
+/// first large transfer. It is deliberately silent and idempotent.
+#[tauri::command]
+pub fn prepare_high_speed(app: AppHandle) {
+    crate::nearby::prepare(&app);
+}
+
+#[tauri::command]
+pub fn nearby_status() -> serde_json::Value {
+    serde_json::json!({
+        "peripheral": crate::nearby::peripheral_supported(),
+        "adapter": crate::nearby::adapter_report(),
+    })
+}
+
 #[tauri::command]
 pub fn set_power(app: AppHandle, transfer: bool, block: bool) -> Result<PowerStatus, String> {
     // Item 2 wins if both are requested; item 1 and item 2 are exclusive.

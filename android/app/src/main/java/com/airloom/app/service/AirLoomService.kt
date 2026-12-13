@@ -11,6 +11,7 @@ import android.util.Log
 import com.airloom.app.data.FeedItem
 import com.airloom.app.sync.ClipboardBridge
 import com.airloom.app.sync.CoreHolder
+import com.airloom.app.sync.NearbyLink
 import com.airloom.app.sync.NotificationHelper
 import com.airloom.app.sync.ShizukuBridge
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ class AirLoomService : Service() {
         startForegroundCompat("AirLoom 正在运行", "等待电脑连接")
         scope.launch {
             runCatching { CoreHolder.ensureClient() }
+            NearbyLink.start(this@AirLoomService, scope)
             ClipboardBridge.start(this@AirLoomService, scope)
             if (com.airloom.app.data.AppSettings.get(this@AirLoomService).clipboardMode ==
                 com.airloom.app.data.ClipboardMode.SHIZUKU
@@ -48,6 +50,7 @@ class AirLoomService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SHARE -> scope.launch { handleShare(intent) }
+            ACTION_NEARBY -> NearbyLink.start(this, scope)
             ACTION_STOP -> {
                 stopSelf()
                 return START_NOT_STICKY
@@ -61,18 +64,37 @@ class AirLoomService : Service() {
 
     override fun onDestroy() {
         loop?.cancel()
+        NearbyLink.stop()
         scope.launch { runCatching { CoreHolder.shutdown() } }
         super.onDestroy()
     }
 
     private fun startForegroundCompat(title: String, text: String) {
         val notification = NotificationHelper.serviceNotification(this, title, text)
+        val type = if (Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotificationHelper.SERVICE_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            runCatching {
+                startForeground(
+                    NotificationHelper.SERVICE_NOTIFICATION_ID,
+                    notification,
+                    type,
+                )
+            }.onFailure { err ->
+                // On the very first launch the nearby-device runtime grants
+                // may not exist yet; dataSync alone must still keep the
+                // service alive until the user answers the permission prompt.
+                Log.w(TAG, "combined foreground type rejected: ${err.message}")
+                startForeground(
+                    NotificationHelper.SERVICE_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            }
         } else {
             startForeground(NotificationHelper.SERVICE_NOTIFICATION_ID, notification)
         }
@@ -169,6 +191,7 @@ class AirLoomService : Service() {
         private const val TAG = "AirLoomService"
         const val ACTION_SHARE = "com.airloom.app.SHARE"
         const val ACTION_STOP = "com.airloom.app.STOP"
+        const val ACTION_NEARBY = "com.airloom.app.NEARBY"
         const val EXTRA_URIS = "uris"
         const val EXTRA_MODE = "mode"
         const val MODE_COPY = "copy"

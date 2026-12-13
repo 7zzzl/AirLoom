@@ -38,6 +38,7 @@ import uniffi.airloom_core.FfiRoot
 import uniffi.airloom_core.FfiStatus
 import uniffi.airloom_core.FfiTransfer
 import uniffi.airloom_core.FfiTransferAction
+import uniffi.airloom_core.FfiWifiDirectOffer
 import java.io.File
 
 /**
@@ -57,6 +58,8 @@ object CoreHolder {
 
     @Volatile lateinit var appContext: Context
         private set
+
+    @Volatile private var trustedHint: String? = null
 
     private val _status = MutableStateFlow<FfiStatus?>(null)
     val status: StateFlow<FfiStatus?> = _status.asStateFlow()
@@ -149,6 +152,14 @@ object CoreHolder {
             }
         }
 
+        override fun onNearbyChunk(data: ByteArray) {
+            NearbyLink.sendChunk(data)
+        }
+
+        override fun onWifiDirectOffer(offer: FfiWifiDirectOffer) {
+            NearbyLink.onWifiDirectOffer(offer)
+        }
+
         override fun onTransfer(update: FfiTransfer) {
             scope.launch {
                 val current = _transfers.value.toMutableList()
@@ -176,6 +187,10 @@ object CoreHolder {
     }
 
     fun localId(): String = runCatching { client?.localId() }.getOrNull().orEmpty()
+
+    fun clientOrNull(): AirLoomClient? = client
+
+    fun trustedPeerHint(): String? = trustedHint
 
     suspend fun ensureClient(): AirLoomClient {
         client?.let { return it }
@@ -240,6 +255,7 @@ object CoreHolder {
     fun refreshStatus() {
         val c = client ?: return
         runCatching { c.status() }.onSuccess { _status.value = it }.onFailure { Log.w(TAG, "status: ${it.message}") }
+        runCatching { c.trustedPeers() }.onSuccess { trustedHint = it.firstOrNull()?.nodeId }
         runCatching { c.transfers() }.onSuccess { list ->
             _transfers.value = list.filter { it.state == "active" || it.state == "paused" || it.state == "failed" }
         }
