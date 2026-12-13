@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.airloom.app.NativeContext
 import com.airloom.app.data.AppSettings
 import com.airloom.app.data.FeedItem
 import com.airloom.app.data.FeedStore
@@ -155,6 +156,7 @@ object CoreHolder {
         return initMutex.withLock {
             client?.let { return@withLock it }
             withContext(Dispatchers.IO) {
+                if (::appContext.isInitialized) NativeContext.initialize(appContext)
                 val c = AirLoomClient(buildConfig())
                 c.setCallbacks(callbacks)
                 client = c

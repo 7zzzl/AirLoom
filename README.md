@@ -74,6 +74,12 @@ cd ../android
 
 APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。
 
+> Android 端启动时会在 `AirLoomApp.onCreate` 调用 `NativeContext.initialize()`，
+> 把 JVM 与 Application Context 交给 Rust 的 `ndk-context`。iroh 的 DNS resolver
+> 需要通过 JNI 读取系统 nameserver；缺少这一步会出现
+> `android context was not initialized` 并对配对造成影响。详见
+> [`android/README.md`](android/README.md)。
+
 ### 手机端首次配置
 
 1. **配对**：电脑端点击顶栏“配对”，手机端点击“未配对”区域扫码；配对成功后公钥写入信任列表，

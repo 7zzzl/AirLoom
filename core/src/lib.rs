@@ -12,6 +12,9 @@
 //! * [`logging`] — in-memory ring diagnostics with text export.
 //! * [`node`] — the `AirLoomCore` orchestrator used by both frontends.
 
+#[cfg(target_os = "android")]
+mod android;
+
 pub mod chunk;
 pub mod error;
 pub mod ffi;

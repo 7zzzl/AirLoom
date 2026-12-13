@@ -63,6 +63,7 @@ dependencies = [
  "hex",
  "image",
  "iroh",
+ "jni 0.21.1",
  "rand 0.9.5",
  "serde",
  "serde_json",
