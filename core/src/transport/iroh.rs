@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, QuicTransportConfig, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -15,6 +15,9 @@ use crate::protocol::ALPN;
 
 /// Connection attempt timeout.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Enlarged QUIC flow-control windows help throughput on high-latency relay paths.
+const QUIC_RECEIVE_WINDOW_BYTES: u32 = 16 * 1024 * 1024;
 
 /// Relay configuration for the endpoint.
 #[derive(Debug, Clone, Default)]
@@ -76,7 +79,13 @@ impl IrohTransport {
             _ => None,
         };
 
+        let transport_config = QuicTransportConfig::builder()
+            .stream_receive_window(VarInt::from_u32(QUIC_RECEIVE_WINDOW_BYTES))
+            .receive_window(VarInt::from_u32(QUIC_RECEIVE_WINDOW_BYTES))
+            .build();
+
         let mut builder = Endpoint::builder(presets::N0)
+            .transport_config(transport_config)
             .alpns(config.alpn.clone())
             .bind_addr(config.bind_addr)
             .map_err(|e| CoreError::transport(format!("invalid bind address: {e}")))?;

@@ -42,6 +42,11 @@ const WFD_STARTING_IDLE: Duration = Duration::from_secs(80);
 const WFD_START_TIMEOUT: Duration = Duration::from_secs(8);
 /// Token read and greeting write budget for one fresh TCP connection.
 const WFD_HANDSHAKE: Duration = Duration::from_secs(5);
+/// Larger socket buffers absorb weak-signal bursts while the AP link settles.
+const WFD_SOCKET_BUFFER: usize = 1024 * 1024;
+/// Generous per-write budget: a stalled link gets time to recover instead of
+/// tearing down the tunnel on a short jitter spike.
+const WFD_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const WFD_GREETING: &[u8] = b"AIRLOOM-WFD/1\n";
 const WFD_HANDSHAKE_TIMEOUT: &str = "TCP 握手超时（手机未完成直连认证）";
 /// Informational only: Android dials the address it reads from
@@ -449,6 +454,13 @@ fn wait_previous_accept_exit() {
     }
 }
 
+/// Best-effort socket buffer tuning for the accepted Wi-Fi Direct data socket.
+fn tune_wfd_socket(stream: &TcpStream) {
+    let socket = socket2::SockRef::from(stream);
+    let _ = socket.set_send_buffer_size(WFD_SOCKET_BUFFER);
+    let _ = socket.set_recv_buffer_size(WFD_SOCKET_BUFFER);
+}
+
 fn bind_wfd_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> {
     let mut last_err = None;
     for attempt in 0..8 {
@@ -711,6 +723,7 @@ fn start_access_point(
             match worker.accept() {
                 Ok((mut stream, _)) => {
                     stream.set_nonblocking(false).ok();
+                    tune_wfd_socket(&stream);
                     // A scanner may connect and never send the token, so both
                     // halves of the handshake are bounded.
                     stream.set_read_timeout(Some(WFD_HANDSHAKE)).ok();
@@ -751,7 +764,7 @@ fn start_access_point(
                         }
                     }
                     stream.set_read_timeout(None).ok();
-                    stream.set_write_timeout(None).ok();
+                    stream.set_write_timeout(Some(WFD_WRITE_TIMEOUT)).ok();
                     let token = String::from_utf8_lossy(&header).into_owned();
                     let Some(core) = app.state::<AppState>().core() else {
                         continue;

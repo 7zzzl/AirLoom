@@ -915,16 +915,22 @@ pub async fn autostart_status(app: AppHandle) -> Result<bool, String> {
 pub async fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || {
         use tauri_plugin_autostart::ManagerExt;
-        if enabled {
-            app.autolaunch().enable().map_err(|err| err.to_string())?;
-        } else {
-            app.autolaunch().disable().map_err(|err| err.to_string())?;
+        let manager = app.autolaunch();
+        let current = manager.is_enabled().unwrap_or(!enabled);
+        if current != enabled {
+            if enabled {
+                manager.enable().map_err(|err| err.to_string())?;
+            } else {
+                manager.disable().map_err(|err| err.to_string())?;
+            }
         }
         let state = app.state::<AppState>();
         {
             let mut settings = state.settings.lock().unwrap();
-            settings.autostart = enabled;
-            settings.persist()?;
+            if settings.autostart != enabled {
+                settings.autostart = enabled;
+                settings.persist()?;
+            }
         }
         Ok(enabled)
     })
@@ -949,16 +955,22 @@ pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<Set
                 settings.transfer_timeout_secs,
             );
         apply_autostart(&app_clone, settings.autostart);
-        if settings.context_menu {
-            if let Ok(exe) = std::env::current_exe() {
-                if let Err(err) = crate::context_menu::register(&exe) {
-                    toast(&app_clone, "error", format!("右键菜单注册失败：{err}"));
+        // Registry associations only change when their setting actually flips;
+        // rewriting them on every save triggers shell icon-cache churn.
+        if settings.context_menu != previous.context_menu {
+            if settings.context_menu {
+                if let Ok(exe) = std::env::current_exe() {
+                    if let Err(err) = crate::context_menu::register(&exe) {
+                        toast(&app_clone, "error", format!("右键菜单注册失败：{err}"));
+                    }
                 }
+            } else {
+                let _ = crate::context_menu::unregister();
             }
-        } else {
-            let _ = crate::context_menu::unregister();
         }
-        apply_hotkey(&app_clone, &settings.hotkey);
+        if settings.hotkey != previous.hotkey {
+            apply_hotkey(&app_clone, &settings.hotkey);
+        }
         if let Some(core) = state.core() {
             core.set_allow_mobile_data(settings.allow_mobile_data_transfers);
             // Apply a renamed device live: the core broadcasts the new name over
@@ -990,6 +1002,12 @@ pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<Set
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     let manager = app.autolaunch();
+    // Reading the state is free; writing the Run key on every launch makes
+    // Explorer rebuild desktop icon overlays. Only write on an actual change.
+    let current = manager.is_enabled().unwrap_or(!enabled);
+    if current == enabled {
+        return;
+    }
     let _ = if enabled {
         manager.enable()
     } else {

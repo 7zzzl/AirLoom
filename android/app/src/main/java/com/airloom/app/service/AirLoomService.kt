@@ -123,6 +123,7 @@ class AirLoomService : Service() {
         unregisterScreenWatcher()
         unregisterNetworkWatcher()
         networkChangeJob?.cancel()
+        ClipboardBridge.stop()
         NearbyLink.stop()
         scope.launch { runCatching { CoreHolder.shutdown() } }
         super.onDestroy()

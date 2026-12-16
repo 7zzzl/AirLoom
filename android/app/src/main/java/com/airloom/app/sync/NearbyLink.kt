@@ -28,7 +28,10 @@ import uniffi.airloom_core.FfiWifiDirectOffer
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Phone side of the near-field links:
@@ -46,6 +49,9 @@ object NearbyLink {
     /** Timeout waiting for the user to accept the system Wi-Fi confirmation dialog (60s < 70s core < 80s PC). */
     private const val WIFI_JOIN_TIMEOUT = 60_000L
     private const val TCP_HANDSHAKE_TIMEOUT = 5_000L
+    /** Larger per-write allowance keeps weak-signal WFD transfers alive through short stalls. */
+    private const val WFD_WRITE_TIMEOUT_MS = 30_000L
+    private const val WFD_SOCKET_BUFFER = 1024 * 1024
     private const val WFD_IDLE_TIMEOUT = 45_000L
     private const val SOFTAP_GATEWAY_FALLBACK = "192.168.137.1"
 
@@ -456,8 +462,8 @@ object NearbyLink {
                         socket.soTimeout = 0
                         runCatching {
                             socket.tcpNoDelay = true
-                            socket.sendBufferSize = 512 * 1024
-                            socket.receiveBufferSize = 512 * 1024
+                            socket.sendBufferSize = WFD_SOCKET_BUFFER
+                            socket.receiveBufferSize = WFD_SOCKET_BUFFER
                         }
                         wfdSocket = socket
                         wfdSsid = offer.ssid
@@ -534,13 +540,13 @@ object NearbyLink {
         }
         var writeError: Throwable? = null
         try {
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                wfdWriteExecutor.submit<Unit> { writeNow() }.get()
-            } else {
-                writeNow()
-            }
+            wfdWriteExecutor.submit<Unit> { writeNow() }.get(WFD_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (err: Throwable) {
-            writeError = (err as? java.util.concurrent.ExecutionException)?.cause ?: err
+            writeError = when (err) {
+                is ExecutionException -> err.cause ?: err
+                is TimeoutException -> java.io.IOException("SoftAP write timed out after ${WFD_WRITE_TIMEOUT_MS}ms")
+                else -> err
+            }
         }
         if (writeError != null) {
             if (wfdSocket !== socket) return

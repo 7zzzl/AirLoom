@@ -10,7 +10,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.provider.MediaStore
 import com.airloom.app.data.AppSettings
 import com.airloom.app.data.ClipboardMode
@@ -32,19 +35,53 @@ import java.io.File
  */
 object ClipboardBridge {
     private const val POLL_MS = 1_000L
+    /** A single copy can fire the OS listener twice back-to-back; coalesce bursts. */
+    private const val CALLBACK_DEBOUNCE_MS = 150L
+    /** Suppress identical text echoed within this window even if the clipboard changed in between. */
+    private const val DUPLICATE_TEXT_WINDOW_MS = 3_000L
 
     private var job: Job? = null
+    private var callbackJob: Job? = null
     private var lastTextHash: String? = null
     private var lastImageHash: String? = null
+    private var lastSentHash: String? = null
+    private var lastSentAt: Long = 0L
+    private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var callbackContext: Context? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
 
     fun start(context: Context, scope: CoroutineScope) {
+        val app = context.applicationContext
         synchronized(lock) {
             if (job?.isActive == true) return
+            callbackContext = app
             job = scope.launch(Dispatchers.IO) {
                 while (isActive) {
-                    runCatching { pollOnce(context) }
+                    runCatching { pollOnce(app) }
                     delay(POLL_MS)
+                }
+            }
+            if (listener == null) {
+                val clipboard = app.getSystemService(ClipboardManager::class.java)
+                if (clipboard != null) {
+                    val callback = object : ClipboardManager.OnPrimaryClipChangedListener {
+                        override fun onPrimaryClipChanged() {
+                            synchronized(lock) {
+                                if (job?.isActive == true) {
+                                    callbackJob?.cancel()
+                                    callbackJob = scope.launch(Dispatchers.IO) {
+                                        delay(CALLBACK_DEBOUNCE_MS)
+                                        runCatching { pollOnce(app) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    listener = callback
+                    mainHandler.post {
+                        runCatching { clipboard.addPrimaryClipChangedListener(callback) }
+                    }
                 }
             }
         }
@@ -54,6 +91,20 @@ object ClipboardBridge {
         synchronized(lock) {
             job?.cancel()
             job = null
+            callbackJob?.cancel()
+            callbackJob = null
+            val activeListener = listener
+            val context = callbackContext
+            listener = null
+            callbackContext = null
+            if (activeListener != null && context != null) {
+                mainHandler.post {
+                    runCatching {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.removePrimaryClipChangedListener(activeListener)
+                    }
+                }
+            }
         }
     }
 
@@ -103,8 +154,19 @@ object ClipboardBridge {
             val text = item.coerceToText(context)?.toString()?.trim().orEmpty()
             if (text.isEmpty() || text.length > 8 * 1024 * 1024) return
             val hash = sha256Hex(text.toByteArray())
-            if (hash == lastTextHash) return
-            lastTextHash = hash
+            val now = SystemClock.elapsedRealtime()
+            var shouldSend = false
+            synchronized(lock) {
+                if (hash != lastTextHash) {
+                    lastTextHash = hash
+                    if (hash != lastSentHash || now - lastSentAt >= DUPLICATE_TEXT_WINDOW_MS) {
+                        lastSentHash = hash
+                        lastSentAt = now
+                        shouldSend = true
+                    }
+                }
+            }
+            if (!shouldSend) return
             CoreHolder.sendLocalClipboardText(text)
             return
         }
@@ -115,8 +177,14 @@ object ClipboardBridge {
                 ?: return
             if (bytes.isEmpty() || bytes.size > 64 * 1024 * 1024) return
             val hash = sha256Hex(bytes)
-            if (hash == lastImageHash) return
-            lastImageHash = hash
+            var shouldSend = false
+            synchronized(lock) {
+                if (hash != lastImageHash) {
+                    lastImageHash = hash
+                    shouldSend = true
+                }
+            }
+            if (!shouldSend) return
             CoreHolder.sendLocalClipboardImage(bytes, format)
         }
     }
@@ -125,7 +193,10 @@ object ClipboardBridge {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         val clip = ClipData.newPlainText("AirLoom", text)
         runCatching { clipboard.setPrimaryClip(clip) }
-        lastTextHash = sha256Hex(text.toByteArray())
+        val hash = sha256Hex(text.toByteArray())
+        synchronized(lock) {
+            lastTextHash = hash
+        }
     }
 
     fun writeRemoteImage(

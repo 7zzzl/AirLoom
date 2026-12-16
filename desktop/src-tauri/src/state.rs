@@ -23,6 +23,10 @@ struct ClipGuard {
     at: Instant,
 }
 
+/// Window within which an identical peer clipboard delivery is treated as a
+/// transport duplicate rather than a deliberate second copy.
+const PEER_CLIPBOARD_DEDUPE_WINDOW_MS: u64 = 5_000;
+
 pub struct AppState {
     pub settings: Mutex<Settings>,
     pub core: Mutex<Option<Arc<AirLoomCore>>>,
@@ -34,6 +38,8 @@ pub struct AppState {
     pub power: Arc<PowerManager>,
     pub browse_active: Arc<AtomicBool>,
     clip_guard: Mutex<Option<ClipGuard>>,
+    /// Serialises remote clipboard de-duplication with the matching feed push.
+    peer_clipboard_lock: Mutex<()>,
 }
 
 impl AppState {
@@ -55,6 +61,7 @@ impl AppState {
             power,
             browse_active: Arc::new(AtomicBool::new(false)),
             clip_guard: Mutex::new(None),
+            peer_clipboard_lock: Mutex::new(()),
         }
     }
 
@@ -80,6 +87,22 @@ impl AppState {
             .as_ref()
             .map(|guard| guard.hash == hash && guard.at.elapsed() < Duration::from_secs(3))
             .unwrap_or(false)
+    }
+
+    /// True when the newest peer clipboard card carries the same text and
+    /// arrived within the duplicate window. Comparing the newest card (rather
+    /// than any recent matching card) keeps a legitimate A -> B -> A copy.
+    fn is_duplicate_peer_clipboard(&self, text: &str) -> bool {
+        let feed = self.feed.lock().unwrap();
+        let Some(latest) = feed
+            .iter()
+            .filter(|item| item.source == "peer" && item.kind == "clipboard")
+            .max_by_key(|item| item.ts)
+        else {
+            return false;
+        };
+        latest.text.as_deref() == Some(text)
+            && feed::now_ms().saturating_sub(latest.ts) <= PEER_CLIPBOARD_DEDUPE_WINDOW_MS
     }
 
     pub fn update_power_busy(&self) {
@@ -336,6 +359,11 @@ impl CoreCallbacks for DesktopCallbacks {
 
     fn on_clipboard_text(&self, text: String) {
         let state = self.app.state::<AppState>();
+        let _dedupe_guard = state.peer_clipboard_lock.lock().unwrap();
+        feed::ensure_loaded(&self.app);
+        if state.is_duplicate_peer_clipboard(&text) {
+            return;
+        }
         if state.settings().auto_clipboard
             && crate::clipboard_win::write_text(&text).is_ok()
         {
