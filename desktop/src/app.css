@@ -1863,6 +1863,15 @@ svg {
   line-height: 1.6;
 }
 
+.firewall-card {
+  width: min(420px, 92vw);
+  background: #ffffff;
+}
+
+.firewall-card .modal-hint {
+  font-size: 12.5px;
+}
+
 .qr-card {
   width: min(400px, 92vw);
   text-align: center;

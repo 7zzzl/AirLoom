@@ -25,9 +25,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.airloom_core.FfiWifiDirectOffer
+import java.io.IOException
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -49,6 +54,9 @@ object NearbyLink {
     /** Timeout waiting for the user to accept the system Wi-Fi confirmation dialog (60s < 70s core < 80s PC). */
     private const val WIFI_JOIN_TIMEOUT = 60_000L
     private const val TCP_HANDSHAKE_TIMEOUT = 5_000L
+    /** Short DHCP/route settle window after `onAvailable`: retry each connect failure instead of waiting the big timeout. */
+    private const val WFD_CONNECT_RETRIES = 8
+    private const val WFD_CONNECT_RETRY_DELAY_MS = 400L
     /** Larger per-write allowance keeps weak-signal WFD transfers alive through short stalls. */
     private const val WFD_WRITE_TIMEOUT_MS = 30_000L
     private const val WFD_SOCKET_BUFFER = 1024 * 1024
@@ -61,6 +69,8 @@ object NearbyLink {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var activeNetwork: Network? = null
+    /** Network the whole process is temporarily bound to, so Rust/other sockets never leak onto 5G. */
+    @Volatile private var processBoundNetwork: Network? = null
     private var pendingTimeout: Job? = null
     @Volatile private var wfdSocket: Socket? = null
     private var wfdJob: Job? = null
@@ -296,10 +306,21 @@ object NearbyLink {
                 activeNetwork = network
                 pendingTimeout?.cancel()
                 pendingTimeout = null
+                // Force every socket in this process onto the temporary hotspot
+                // network before the handshake, so no OEM can silently route the
+                // transfer over the 5G cellular default network.
+                bindProcessToNetwork(cm, network)
+                val link = runCatching { cm.getLinkProperties(network) }.getOrNull()
                 val authority = resolveGatewayIp(cm, network, offer.hostIp)
-                val ifName = runCatching { cm.getLinkProperties(network)?.interfaceName }.getOrNull()
+                val ifName = link?.interfaceName
+                val dhcpGw = link?.dhcpServerAddress?.hostAddress
                 wfdStage = "已连入局部网络(${ifName ?: "wifi"})，正在握手中 ${authority}:${offer.port}"
-                Log.i(TAG, "WifiNetworkSpecifier available: network=$network if=$ifName gateway=$authority bssid=$usingBssid")
+                Log.i(
+                    TAG,
+                    "WifiNetworkSpecifier available: network=$network if=$ifName gateway=$authority " +
+                        "dhcp=$dhcpGw routes=[${link?.routes?.joinToString { it.toString() } ?: ""}] " +
+                        "bssid=$usingBssid",
+                )
                 verifyDataLink(network, authority, offer, attempt)
             }
 
@@ -384,6 +405,7 @@ object NearbyLink {
     }
 
     private fun releaseSpecifierNetwork(): Boolean {
+        clearProcessNetworkBinding()
         val context = appContext ?: return false
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val cb = synchronized(wfdLock) {
@@ -411,13 +433,15 @@ object NearbyLink {
             closeWfd("replaced", failed = false, releaseNetwork = false)
             var rawSocket: Socket? = null
             var attached = false
+            var targetIp = authority
             runCatching {
                 val cm = context.getSystemService(ConnectivityManager::class.java)
-                var targetIp = authority
-                // Wait briefly for DHCP address/route on the fresh SoftAP interface if needed.
+                // Wait briefly for DHCP address/route on the fresh SoftAP interface,
+                // retrying every 400ms instead of burning the whole handshake timeout.
                 var lastErr: Exception? = null
+                var lastErrorDetail = "未尝试连接"
                 var connectedSocket: Socket? = null
-                for (retry in 0 until 4) {
+                for (retry in 0 until WFD_CONNECT_RETRIES) {
                     if (attempt != wfdAttempt) break
                     if (cm != null) {
                         targetIp = resolveGatewayIp(cm, network, offer.hostIp)
@@ -426,6 +450,9 @@ object NearbyLink {
                     val socket = network.socketFactory.createSocket()
                     rawSocket = socket
                     try {
+                        // The factory socket is already scoped to this Network; bind it
+                        // once more explicitly so the kernel fwmark can never fall back.
+                        runCatching { network.bindSocket(socket) }
                         socket.connect(
                             InetSocketAddress(targetIp, offer.port.toInt()),
                             remainingMillis(handshakeDeadline),
@@ -435,12 +462,26 @@ object NearbyLink {
                         break
                     } catch (err: Exception) {
                         lastErr = err
+                        lastErrorDetail = describeSocketError(err)
+                        Log.w(
+                            TAG,
+                            "WFD connect attempt ${retry + 1}/$WFD_CONNECT_RETRIES to $targetIp:${offer.port} " +
+                                "failed: $lastErrorDetail (${err.javaClass.simpleName}: ${err.message})",
+                        )
                         runCatching { socket.close() }
                         rawSocket = null
-                        if (retry < 3) delay(350L)
+                        if (retry < WFD_CONNECT_RETRIES - 1) delay(WFD_CONNECT_RETRY_DELAY_MS)
                     }
                 }
-                val socket = connectedSocket ?: throw (lastErr ?: IllegalStateException("TCP 连接失败"))
+                if (connectedSocket == null) {
+                    Log.w(
+                        TAG,
+                        "WFD connect failed after $WFD_CONNECT_RETRIES attempts: gateway=$targetIp " +
+                            "port=${offer.port} last=$lastErrorDetail cause=${lastErr?.message}",
+                    )
+                }
+                val socket = connectedSocket
+                    ?: throw IllegalStateException("TCP 连接失败（$targetIp:${offer.port}，$lastErrorDetail）", lastErr)
                 val handshakeDeadline = System.nanoTime() + TCP_HANDSHAKE_TIMEOUT * 1_000_000L
                 val output = socket.getOutputStream()
                 output.write(offer.token.toByteArray())
@@ -484,7 +525,8 @@ object NearbyLink {
             }.onFailure {
                 runCatching { rawSocket?.close() }
                 if (attached || attempt == wfdAttempt) {
-                    val msg = "已连上热点但 TCP 握手失败（$authority:${offer.port}：${it.message ?: "连接异常"}）${vpnHint(context)}"
+                    val msg = "已连上热点但 TCP 握手失败（网关 $targetIp:${offer.port}：${it.message ?: "连接异常"}）${vpnHint(context)}"
+                    Log.w(TAG, msg, it)
                     invalidateWfdAttempt()
                     closeWfd(msg, failed = true, releaseNetwork = true)
                 }
@@ -495,6 +537,51 @@ object NearbyLink {
     private fun remainingMillis(deadlineNanos: Long): Int {
         val remaining = (deadlineNanos - System.nanoTime()) / 1_000_000L
         return remaining.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Binds the whole process to the hotspot network so even Rust-side sockets use it. */
+    private fun bindProcessToNetwork(cm: ConnectivityManager, network: Network) {
+        if (processBoundNetwork === network) return
+        try {
+            if (cm.bindProcessToNetwork(network)) {
+                processBoundNetwork = network
+                Log.i(TAG, "process default network bound to temporary hotspot $network")
+            } else {
+                Log.w(TAG, "bindProcessToNetwork returned false for $network")
+            }
+        } catch (err: SecurityException) {
+            Log.w(TAG, "bindProcessToNetwork denied: ${err.message}")
+        } catch (err: Exception) {
+            Log.w(TAG, "bindProcessToNetwork failed: ${describeSocketError(err)} ${err.message}")
+        }
+    }
+
+    /** Restores the system default network after the hotspot transfer ends. */
+    private fun clearProcessNetworkBinding() {
+        val bound = processBoundNetwork ?: return
+        processBoundNetwork = null
+        val cm = appContext?.getSystemService(ConnectivityManager::class.java)
+        try {
+            cm?.bindProcessToNetwork(null)
+            Log.i(TAG, "process default network restored (was $bound)")
+        } catch (err: Exception) {
+            Log.w(TAG, "restore process network failed: ${err.message}")
+        }
+    }
+
+    /** Maps socket failures to the errno-style labels that immediately identify the cause. */
+    private fun describeSocketError(err: Throwable): String {
+        val msg = err.message.orEmpty().uppercase()
+        return when {
+            err is SocketTimeoutException || msg.contains("TIMEDOUT") || msg.contains("TIMEOUT") -> "ETIMEDOUT"
+            msg.contains("ENETUNREACH") || err is NoRouteToHostException -> "ENETUNREACH"
+            msg.contains("EHOSTUNREACH") -> "EHOSTUNREACH"
+            msg.contains("ECONNREFUSED") || err is ConnectException -> "ECONNREFUSED"
+            msg.contains("ECONNRESET") -> "ECONNRESET"
+            err is UnknownHostException -> "EUNKNOWNHOST"
+            err is IOException -> "EIO"
+            else -> err.javaClass.simpleName.ifBlank { "ERROR" }
+        }
     }
 
     private fun startWfdReader(socket: Socket, client: uniffi.airloom_core.AirLoomClient) {

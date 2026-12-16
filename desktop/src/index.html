@@ -371,6 +371,17 @@
       </div>
     </div>
 
+    <div id="firewall-modal" class="modal hidden">
+      <div class="modal-card firewall-card">
+        <h3>放行网络防火墙</h3>
+        <p class="modal-hint">未放行公用网络防火墙可能导致零流量热点传输超时。点击“立即放行”将为当前 AirLoom 程序添加专用与公用网络的入站允许规则，需要一次管理员授权。</p>
+        <div class="modal-actions">
+          <button id="firewall-later" class="small-button" type="button">暂不</button>
+          <button id="firewall-allow" class="primary-button" type="button">立即放行</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toast-container" class="toast-container"></div>
 
     <script src="app.js"></script>

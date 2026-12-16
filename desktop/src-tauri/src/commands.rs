@@ -1149,6 +1149,20 @@ pub async fn open_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn firewall_status() -> Result<bool, String> {
+    tokio::task::spawn_blocking(crate::firewall::is_firewall_allowed)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn firewall_allow() -> Result<bool, String> {
+    tokio::task::spawn_blocking(crate::firewall::request_allow)
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn quit_app(app: AppHandle) -> Result<(), String> {
     let app_bt = app.clone();
     let _ = tokio::task::spawn_blocking(move || {

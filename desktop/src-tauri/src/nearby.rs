@@ -466,10 +466,15 @@ fn bind_wfd_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> 
     for attempt in 0..8 {
         match TcpListener::bind(("0.0.0.0", preferred_port)) {
             Ok(listener) => {
+                let local_addr = listener
+                    .local_addr()
+                    .map(|addr| addr.to_string())
+                    .unwrap_or_else(|_| format!("0.0.0.0:{preferred_port}"));
                 let port = listener
                     .local_addr()
                     .map(|addr| addr.port())
                     .unwrap_or(preferred_port);
+                wfd_log(&format!("WFD_LISTEN_READY bind=0.0.0.0 addr={local_addr}"));
                 return Ok((listener, port));
             }
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 7 => {
@@ -485,7 +490,7 @@ fn bind_wfd_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> 
     if let Ok(listener) = TcpListener::bind(("0.0.0.0", 0)) {
         if let Ok(addr) = listener.local_addr() {
             wfd_log(&format!(
-                "WFD_BIND_FALLBACK preferred={} actual={}",
+                "WFD_BIND_FALLBACK preferred={} actual={} addr={addr}",
                 preferred_port,
                 addr.port()
             ));
@@ -500,12 +505,13 @@ fn bind_wfd_listener(preferred_port: u16) -> Result<(TcpListener, u16), String> 
 }
 
 fn wait_for_softap_ipv4() -> (Vec<String>, Option<String>, Option<String>) {
+    const SOFTAP_IP_WAIT_STEPS: u32 = 50; // up to 5s for the SoftAP virtual NIC to receive 192.168.137.x
     let (mut last_ips, mut softap) = local_ipv4_snapshot();
-    for step in 0..20 {
+    for step in 0..SOFTAP_IP_WAIT_STEPS {
         if let Some((go_ip, bssid)) = softap {
             return (last_ips, Some(go_ip), bssid);
         }
-        if step < 19 {
+        if step + 1 < SOFTAP_IP_WAIT_STEPS {
             std::thread::sleep(Duration::from_millis(100));
             let next = local_ipv4_snapshot();
             last_ips = next.0;
@@ -681,12 +687,38 @@ fn start_access_point(
         .map_err(|err| format!("Wi-Fi Direct AP: clone listener: {err}"))?;
 
     let (ips, go_ip, bssid) = wait_for_softap_ipv4();
-    if let Some(ip) = go_ip {
-        if !has_ip_override {
-            offer.host_ip = ip;
+    match go_ip {
+        Some(ip) => {
+            if !has_ip_override {
+                offer.host_ip = ip;
+            }
+            wfd_log(&format!(
+                "WFD_GO_IP_READY ip={} bssid={} ips=[{}]",
+                offer.host_ip,
+                bssid.as_deref().unwrap_or("none"),
+                ips.join(", ")
+            ));
         }
-    } else {
-        wfd_log(&format!("WFD_GO_IP_PENDING ips=[{}]", ips.join(", ")));
+        None if has_ip_override => {
+            wfd_log(&format!(
+                "WFD_GO_IP_OVERRIDE host_ip={} ips=[{}]",
+                offer.host_ip,
+                ips.join(", ")
+            ));
+        }
+        None => {
+            // Never hand the phone an offer before the SoftAP virtual NIC has
+            // an address and the listener is actually reachable: that was the
+            // main reason "hotspot connected" still ended in TCP timeouts.
+            let reason = format!(
+                "临时热点未分配 IP（等待 5 秒未出现 192.168.137.x，当前地址：[{}]）",
+                ips.join(", ")
+            );
+            wfd_log(&format!("WFD_GO_IP_MISSING {reason}"));
+            let _ = publisher.Stop();
+            nearby().conn_listener.lock().unwrap().take();
+            return Err(reason);
+        }
     }
     if !has_ip_override {
         offer.bssid = bssid;
@@ -697,11 +729,12 @@ fn start_access_point(
         wfd_log("WFD_SOFTAP_BSSID skipped (unverified or override)");
     }
     wfd_log(&format!(
-        "WFD_AP_STARTED ssid={} freq_mhz={} bssid={} host_ip={} port={} ips=[{}]",
+        "WFD_AP_STARTED ssid={} freq_mhz={} bssid={} host_ip={} port={} listen=0.0.0.0:{} ips=[{}]",
         offer.ssid,
         offer.frequency_mhz,
         offer.bssid.as_deref().unwrap_or("none"),
         offer.host_ip,
+        offer.port,
         offer.port,
         ips.join(", ")
     ));

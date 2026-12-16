@@ -5,6 +5,7 @@ mod clipboard_win;
 mod commands;
 mod context_menu;
 mod feed;
+mod firewall;
 mod history;
 mod ipc;
 mod nearby;
@@ -136,6 +137,8 @@ fn main() {
             commands::export_logs,
             commands::reveal_path,
             commands::open_url,
+            commands::firewall_status,
+            commands::firewall_allow,
             commands::quit_app,
         ])
         .setup(move |app| {
@@ -173,6 +176,17 @@ fn main() {
                 }
                 let _ = clipboard_win::start(boot_app.clone());
                 bluetooth::start(boot_app.clone());
+                // Silent startup check: prompt only when no enabled inbound allow
+                // rule covers this exe on both Private and Public profiles.
+                let firewall_app = boot_app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let allowed = tokio::task::spawn_blocking(crate::firewall::is_firewall_allowed)
+                        .await
+                        .unwrap_or(true);
+                    if !allowed {
+                        let _ = tauri::Emitter::emit(&firewall_app, "firewall-missing", ());
+                    }
+                });
                 spawn_network_watcher(boot_app);
             });
             tray::create(&handle)?;

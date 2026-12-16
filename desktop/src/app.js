@@ -22,6 +22,8 @@ const state = {
   historyTab: "receive",
   demo: false,
   dismissed: new Set(),
+  firewallPromptShown: false,
+  firewallDismissed: false,
   filter: "all",
   transfers: new Map(),
   file: {
@@ -2016,10 +2018,47 @@ async function bindEvents() {
   await listen("wfd-waiting", (event) => {
     setWfdModal(Boolean(event.payload));
   });
+  await listen("firewall-missing", () => showFirewallModal());
+}
+
+function showFirewallModal() {
+  if (state.firewallDismissed || state.firewallPromptShown) return;
+  state.firewallPromptShown = true;
+  $("firewall-modal").classList.remove("hidden");
+}
+
+function hideFirewallModal() {
+  $("firewall-modal").classList.add("hidden");
+}
+
+async function handleFirewallAllow() {
+  const button = $("firewall-allow");
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = "正在放行";
+  try {
+    const allowed = await call("firewall_allow", {}, { quiet: true });
+    if (allowed) {
+      hideFirewallModal();
+      notify("success", "已放行防火墙公用网络入站规则");
+    } else {
+      notify("error", "未检测到放行规则，请确认管理员授权后重试");
+    }
+  } catch (error) {
+    notify("error", friendlyError(error, "放行失败，请重试"));
+  } finally {
+    button.disabled = false;
+    button.textContent = "立即放行";
+  }
 }
 
 function bindUi() {
   $("state-button").addEventListener("click", onStateButton);
+  $("firewall-later").addEventListener("click", () => {
+    state.firewallDismissed = true;
+    hideFirewallModal();
+  });
+  $("firewall-allow").addEventListener("click", handleFirewallAllow);
   $("wfd-cancel").addEventListener("click", async () => {
     setWfdModal(false);
     await call("cancel_wfd_wait", {}, { quiet: true }).catch(() => {});
@@ -2423,6 +2462,11 @@ function bindUi() {
   ]);
   state.demo = Boolean(isDbg);
   if (loadedSettings) state.settings = loadedSettings;
+  call("firewall_status", {}, { quiet: true })
+    .then((allowed) => {
+      if (allowed === false) showFirewallModal();
+    })
+    .catch(() => {});
   if (Array.isArray(activeTransfers) && activeTransfers.length) {
     activeTransfers.forEach((transfer) => state.transfers.set(transfer.transfer_id, transfer));
     renderTransfers();
