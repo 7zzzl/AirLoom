@@ -182,13 +182,24 @@ async fn send_file(app: &AppHandle, path: &str) -> bool {
         toast(app, "error", "核心尚未就绪");
         return false;
     };
-    match core.push_file("outbox", &name).await {
+    let res = core.push_file("outbox", &name).await;
+    let _ = std::fs::remove_file(outbox.join(&name));
+    match res {
         Ok(_) => {
             toast(app, "success", "已发送到手机");
             true
         }
         Err(err) => {
-            toast(app, "error", format!("发送失败：{err}"));
+            let reason = err.to_string();
+            if reason.contains("WFD_ZERO_TRAFFIC_TIMEOUT") || reason.contains("WFD_UNSUPPORTED") {
+                toast(
+                    app,
+                    "error",
+                    format!("已暂停以避免消耗移动数据：{reason}（可开启「允许使用移动数据传输文件」或在应用内改用中继）"),
+                );
+            } else {
+                toast(app, "error", format!("发送失败：{reason}"));
+            }
             false
         }
     }

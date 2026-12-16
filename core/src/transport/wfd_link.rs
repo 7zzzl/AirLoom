@@ -135,6 +135,7 @@ struct Stream {
 struct Inner {
     role: WfdRole,
     remote: EndpointId,
+    channel: ChannelKind,
     send_key: [u8; 32],
     recv_key: [u8; 32],
     token_hash: [u8; 16],
@@ -362,6 +363,17 @@ impl WfdConnection {
         remote: EndpointId,
         sink: Sink,
     ) -> Arc<Self> {
+        Self::new_with_channel(role, master, token, remote, sink, ChannelKind::WifiDirect)
+    }
+
+    pub fn new_with_channel(
+        role: WfdRole,
+        master: &[u8; 32],
+        token: &str,
+        remote: EndpointId,
+        sink: Sink,
+        channel: ChannelKind,
+    ) -> Arc<Self> {
         let (send_key, recv_key) = derive_keys(master, role);
         let mut token_hash = [0u8; 16];
         token_hash.copy_from_slice(&Sha256::digest(token.as_bytes())[..16]);
@@ -369,6 +381,7 @@ impl WfdConnection {
         let inner = Arc::new(Inner {
             role,
             remote,
+            channel,
             send_key,
             recv_key,
             token_hash,
@@ -424,7 +437,7 @@ impl ConnectionHandle for WfdConnection {
     }
 
     fn channel(&self) -> ChannelKind {
-        ChannelKind::WifiDirect
+        self.inner.channel
     }
 
     fn is_online(&self) -> bool {

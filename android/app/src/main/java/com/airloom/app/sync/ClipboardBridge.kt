@@ -69,7 +69,7 @@ object ClipboardBridge {
     }
 
     fun adbCommand(packageName: String): String =
-        "adb shell appops set $packageName READ_CLIPBOARD allow"
+        "adb shell \"appops set $packageName READ_CLIPBOARD allow; dumpsys deviceidle whitelist +$packageName; cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow\""
 
     /** Runs the app-op grant through Shizuku (best effort; needs prior permission). */
     fun grantViaShizuku(packageName: String): Boolean = runCatching {

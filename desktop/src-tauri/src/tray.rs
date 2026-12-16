@@ -18,6 +18,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => crate::window::show_main(app),
             "quit" => {
+                crate::bluetooth::shutdown(app);
                 if let Some(core) = app.state::<AppState>().core() {
                     tauri::async_runtime::spawn(async move {
                         core.shutdown().await;

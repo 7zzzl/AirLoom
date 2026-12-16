@@ -24,30 +24,67 @@ data class FeedItem(
     val images: List<String> = emptyList(),
     /** End-to-end latency from the sender's post time. */
     val latencyMs: Long? = null,
+    val pinned: Boolean = false,
+    val pinnedAt: Long = 0L,
 )
 
 /** Durable, bounded activity feed (kept small; the log ring buffer is separate). */
 class FeedStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("airloom_feed", Context.MODE_PRIVATE)
     private val lock = Any()
+    private var cached: MutableList<FeedItem>? = null
 
-    fun list(): List<FeedItem> = synchronized(lock) { read().sortedByDescending { it.ts } }
+    private fun ensureLoadedLocked(): MutableList<FeedItem> =
+        cached ?: read().also { items ->
+            val hadDemo = items.removeAll { it.id.startsWith("demo-") }
+            cached = items
+            if (hadDemo) write(items)
+        }
+
+    fun list(): List<FeedItem> = synchronized(lock) {
+        ensureLoadedLocked().sortedWith(
+            compareByDescending<FeedItem> { it.pinned }
+                .thenByDescending { if (it.pinned) it.pinnedAt else it.ts },
+        )
+    }
 
     fun add(item: FeedItem) {
         synchronized(lock) {
-            val items = read().toMutableList()
+            val items = ensureLoadedLocked()
             items.add(0, item)
-            while (items.size > MAX_ITEMS) items.removeAt(items.size - 1)
+            while (items.size > MAX_ITEMS) {
+                val dropIdx = items.indexOfLast { !it.pinned }
+                if (dropIdx >= 0) items.removeAt(dropIdx) else break
+            }
             write(items)
         }
     }
 
-    fun clear() = synchronized(lock) { prefs.edit().remove(KEY).apply() }
+    fun togglePin(id: String): FeedItem? = synchronized(lock) {
+        val items = ensureLoadedLocked()
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized null
+        val cur = items[idx]
+        val nextPinned = !cur.pinned
+        val updated = cur.copy(
+            pinned = nextPinned,
+            pinnedAt = if (nextPinned) System.currentTimeMillis() else 0L,
+        )
+        items[idx] = updated
+        write(items)
+        updated
+    }
+
+    fun clear() = synchronized(lock) {
+        cached = mutableListOf()
+        prefs.edit().remove(KEY).apply()
+    }
 
     /** Drops a single entry (UI-only delete) and persists the result. */
     fun remove(id: String) {
         synchronized(lock) {
-            val items = read().filterNot { it.id == id }
+            val items = ensureLoadedLocked()
+            items.removeAll { it.id == id }
             write(items)
         }
     }
@@ -74,6 +111,8 @@ class FeedStore private constructor(context: Context) {
                         o.optJSONArray("images")?.optString(index)?.takeIf { it.isNotEmpty() }
                     },
                     latencyMs = o.optLong("latencyMs").takeIf { it > 0 },
+                    pinned = o.optBoolean("pinned", false),
+                    pinnedAt = o.optLong("pinnedAt", 0L),
                 )
             }
         }.getOrDefault(mutableListOf())
@@ -99,6 +138,10 @@ class FeedStore private constructor(context: Context) {
                         put("images", JSONArray().apply { item.images.forEach { put(it) } })
                     }
                     item.latencyMs?.let { put("latencyMs", it) }
+                    if (item.pinned) {
+                        put("pinned", true)
+                        put("pinnedAt", item.pinnedAt)
+                    }
                 },
             )
         }

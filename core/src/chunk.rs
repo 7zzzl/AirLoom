@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Notify;
 
 use crate::error::{CoreError, Result};
 use crate::files::{read_chunk_at, ChunkWriter};
@@ -23,6 +24,7 @@ use crate::protocol::{
 pub struct TransferControl {
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
+    cancel_notify: Arc<Notify>,
 }
 
 impl TransferControl {
@@ -40,6 +42,7 @@ impl TransferControl {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        self.cancel_notify.notify_waiters();
     }
 
     pub fn is_paused(&self) -> bool {
@@ -48,6 +51,17 @@ impl TransferControl {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Resolves as soon as this transfer is marked cancelled.
+    pub async fn wait_cancelled(&self) {
+        loop {
+            let notified = self.cancel_notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Returns an error if cancelled; waits while paused.

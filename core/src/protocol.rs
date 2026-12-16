@@ -22,8 +22,8 @@ pub const PROTOCOL_VERSION: u8 = 1;
 /// ALPN registered on both endpoints.
 pub const ALPN: &[u8] = b"airloom/1";
 
-/// Fixed file chunk size: 1 MiB.
-pub const CHUNK_SIZE: usize = 1024 * 1024;
+/// Fixed file chunk size: 256 KiB so cooperative pause takes effect under 100 ms.
+pub const CHUNK_SIZE: usize = 256 * 1024;
 /// Upper bound for a single control frame (clipboard text can be large).
 pub const MAX_CONTROL_FRAME: u32 = 16 * 1024 * 1024;
 /// Upper bound for a single data frame (original clipboard image ceiling).
@@ -68,6 +68,11 @@ pub enum MsgKind {
     Notification = 0x04,
     TransferControl = 0x05,
     WifiDirectOffer = 0x06,
+    /// Wi-Fi Direct signalling carried by the iroh control stream, so the data
+    /// plane never depends on an optional Bluetooth link.
+    WifiDirectSignal = 0x07,
+    /// Phone wakes the PC over iroh to dial classic-Bluetooth RFCOMM immediately.
+    BtWake = 0x08,
 
     // Data stream.
     ClipboardImageMeta = 0x10,
@@ -101,6 +106,8 @@ impl MsgKind {
             0x04 => Some(MsgKind::Notification),
             0x05 => Some(MsgKind::TransferControl),
             0x06 => Some(MsgKind::WifiDirectOffer),
+            0x07 => Some(MsgKind::WifiDirectSignal),
+            0x08 => Some(MsgKind::BtWake),
             0x10 => Some(MsgKind::ClipboardImageMeta),
             0x11 => Some(MsgKind::DirListRequest),
             0x12 => Some(MsgKind::DirListReply),
@@ -128,7 +135,9 @@ impl MsgKind {
             | MsgKind::ClipboardText
             | MsgKind::Notification
             | MsgKind::TransferControl
-            | MsgKind::WifiDirectOffer => StreamType::Control,
+            | MsgKind::WifiDirectOffer
+            | MsgKind::WifiDirectSignal
+            | MsgKind::BtWake => StreamType::Control,
             _ => StreamType::Data,
         }
     }
@@ -322,6 +331,10 @@ pub struct WifiDirectOfferMsg {
     pub port: u16,
     pub token: String,
     pub expires_ms: u64,
+    #[serde(default)]
+    pub frequency_mhz: u32,
+    #[serde(default)]
+    pub bssid: Option<String>,
 }
 
 impl WifiDirectOfferMsg {
@@ -345,10 +358,111 @@ impl WifiDirectOfferMsg {
         }
         Ok(())
     }
+
+    /// Converts an inbound offer into transport credentials.
+    ///
+    /// The shape is validated, but expiry is judged against the *issuing*
+    /// clock instead of the local one: the two devices are often on very
+    /// different wall clocks and a 120s TTL must not depend on NTP both sides.
+    pub fn to_offer(&self) -> Result<crate::transport::WifiDirectOffer> {
+        let issued_at = self
+            .expires_ms
+            .saturating_sub(crate::transport::wifidirect::WIFI_DIRECT_OFFER_TTL_MS);
+        self.validate(issued_at)?;
+        Ok(crate::transport::WifiDirectOffer {
+            ssid: self.ssid.clone(),
+            passphrase: self.passphrase.clone(),
+            host_ip: self.host_ip.clone(),
+            port: self.port,
+            token: self.token.clone(),
+            expires_ms: self.expires_ms,
+            frequency_mhz: self.frequency_mhz,
+            bssid: self.bssid.clone(),
+        })
+    }
+}
+
+/// Wi-Fi Direct signalling kinds carried by [`MsgKind::WifiDirectSignal`].
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WfdSignalKind {
+    /// Sender asks the host to publish an advertisement and a tunnel.
+    Prepare,
+    /// Host publishes fresh session credentials.
+    Offer,
+    /// Either side attached the authenticated tunnel successfully.
+    Ready,
+    /// The attempt stopped; `reason` carries a WFD_* code when known.
+    Abort,
+}
+
+/// One Wi-Fi Direct control-plane signal.
+///
+/// Phase 1 carries these over the iroh control stream so that a missing
+/// Bluetooth link can never block a direct transfer; the BLE path keeps using
+/// its compact legacy JSON for as long as it is available.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WfdSignal {
+    pub kind: WfdSignalKind,
+    /// Random id shared by every transport that carries this signal, so a
+    /// receiver can drop a duplicate arriving over Bluetooth and iroh.
+    #[serde(default)]
+    pub msg_id: String,
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub offer: Option<WifiDirectOfferMsg>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+impl WfdSignal {
+    pub fn new(kind: WfdSignalKind) -> Self {
+        Self {
+            kind,
+            msg_id: String::new(),
+            request_id: String::new(),
+            offer: None,
+            reason: None,
+        }
+    }
+
+    pub fn with_msg_id(mut self, msg_id: impl Into<String>) -> Self {
+        self.msg_id = msg_id.into();
+        self
+    }
+
+    pub fn with_offer(mut self, offer: &crate::transport::WifiDirectOffer) -> Self {
+        self.offer = Some(offer.into());
+        self
+    }
+
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+}
+
+impl From<&crate::transport::WifiDirectOffer> for WifiDirectOfferMsg {
+    fn from(offer: &crate::transport::WifiDirectOffer) -> Self {
+        Self {
+            ssid: offer.ssid.clone(),
+            passphrase: offer.passphrase.clone(),
+            host_ip: offer.host_ip.clone(),
+            port: offer.port,
+            token: offer.token.clone(),
+            expires_ms: offer.expires_ms,
+            frequency_mhz: offer.frequency_mhz,
+            bssid: offer.bssid.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ClipboardTextMsg {
+    /// Random id used by the receiver to drop cross-transport duplicates.
+    #[serde(default)]
+    pub msg_id: String,
     pub text: String,
 }
 
@@ -364,6 +478,9 @@ pub struct NotificationImage {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct NotificationMsg {
+    /// Random id used by the receiver to drop cross-transport duplicates.
+    #[serde(default)]
+    pub msg_id: String,
     pub package: String,
     pub title: String,
     pub body: String,
@@ -578,6 +695,7 @@ mod tests {
     async fn frame_roundtrip() {
         let (mut a, mut b) = tokio::io::duplex(1024);
         let msg = ClipboardTextMsg {
+            msg_id: "abc".into(),
             text: "hello 世界".to_string(),
         };
         write_json_frame(&mut a, MsgKind::ClipboardText, &msg)
@@ -631,5 +749,29 @@ mod tests {
             data_base64: "AA==".into(),
         });
         assert_ne!(base.dedup_key(), with_image.dedup_key());
+    }
+
+    #[test]
+    fn msg_id_is_optional_on_the_wire() {
+        let text: ClipboardTextMsg = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(text.msg_id.is_empty());
+
+        let notification: NotificationMsg =
+            serde_json::from_str(r#"{"package":"p","title":"t","body":"b","posted_ms":1}"#)
+                .unwrap();
+        assert!(notification.msg_id.is_empty());
+
+        let signal: WfdSignal =
+            serde_json::from_str(r#"{"kind":"prepare","request_id":"r"}"#).unwrap();
+        assert!(signal.msg_id.is_empty());
+        assert_eq!(signal.kind, WfdSignalKind::Prepare);
+    }
+
+    #[test]
+    fn wfd_signal_roundtrips_msg_id() {
+        let signal = WfdSignal::new(WfdSignalKind::Ready).with_msg_id("deadbeef");
+        let json = serde_json::to_string(&signal).unwrap();
+        let back: WfdSignal = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.msg_id, "deadbeef");
     }
 }

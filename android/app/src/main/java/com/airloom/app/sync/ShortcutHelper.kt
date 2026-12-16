@@ -14,21 +14,22 @@ import com.airloom.app.service.ShareProxyActivity
  * "复制到电脑" (lossless image -> PC clipboard) and "发送到电脑" (file to PC).
  */
 object ShortcutHelper {
-    private const val CATEGORY = "com.airloom.app.SHARE_TARGET"
     private const val ID_COPY = "airloom-share-copy"
     private const val ID_SEND = "airloom-share-send"
 
     fun publish(context: Context) {
+        val category = runCatching { context.getString(R.string.share_target_category) }
+            .getOrDefault("${context.packageName}.SHARE_TARGET")
         runCatching {
-            ShortcutManagerCompat.pushDynamicShortcut(context, build(context, ID_COPY, "复制到电脑", AirLoomService.MODE_COPY, 0))
-            ShortcutManagerCompat.pushDynamicShortcut(context, build(context, ID_SEND, "发送到电脑", AirLoomService.MODE_SEND, 1))
+            ShortcutManagerCompat.pushDynamicShortcut(context, build(context, ID_COPY, "复制到电脑", AirLoomService.MODE_COPY, 0, category))
+            ShortcutManagerCompat.pushDynamicShortcut(context, build(context, ID_SEND, "发送到电脑", AirLoomService.MODE_SEND, 1, category))
         }
     }
 
-    private fun build(context: Context, id: String, label: String, mode: String, rank: Int): ShortcutInfoCompat {
+    private fun build(context: Context, id: String, label: String, mode: String, rank: Int, category: String): ShortcutInfoCompat {
         val intent = Intent(context, ShareProxyActivity::class.java).apply {
             action = Intent.ACTION_SEND
-            addCategory(CATEGORY)
+            addCategory(category)
             putExtra(AirLoomService.EXTRA_MODE, mode)
         }
         return ShortcutInfoCompat.Builder(context, id)
@@ -36,7 +37,7 @@ object ShortcutHelper {
             .setLongLabel(label)
             .setIcon(IconCompat.createWithResource(context, R.drawable.ic_launcher_foreground))
             .setIntent(intent)
-            .setCategories(setOf(CATEGORY))
+            .setCategories(setOf(category))
             .setRank(rank)
             .setLongLived(true)
             .build()

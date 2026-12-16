@@ -15,12 +15,19 @@ use std::time::{Duration, Instant};
 
 use super::ChannelKind;
 
-/// How long a lost BLE link may stay down before remote iroh is woken up.
-pub const BLE_RECONNECT_GRACE: Duration = Duration::from_secs(10);
-/// Wi-Fi Direct must finish connecting within this window.
-pub const WIFI_DIRECT_SETUP_TIMEOUT: Duration = Duration::from_secs(3);
+/// Seamless 0s switch: as soon as BLE/RFCOMM drops, SmartRouter yields
+/// immediately to an online iroh path (or Standby).
+pub const BLE_RECONNECT_GRACE: Duration = Duration::from_secs(0);
+/// Hysteresis before downgrading from `Lan` to `RemoteP2p`/`Relay`: prevents
+/// hotspot public IPv6 jitter from flapping the route.
+pub const LAN_DOWNGRADE_HYSTERESIS: Duration = Duration::from_secs(5);
+/// Wi-Fi Direct / WifiNetworkSpecifier setup window (60s phone < 70s core < 80s PC).
+pub const WIFI_DIRECT_SETUP_TIMEOUT: Duration = Duration::from_secs(70);
+/// Default user-facing reason when Wi-Fi Direct / SoftAP setup times out.
+pub const WIFI_DIRECT_TIMEOUT_REASON: &str =
+    "手机接入临时热点超时（请确认在手机弹窗点击连接且未被系统拦截）";
 /// An idle Wi-Fi Direct link is torn down after this long.
-pub const WIFI_DIRECT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const WIFI_DIRECT_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The route currently carrying application traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +78,6 @@ impl RouterEvent {
 /// Side effects the host must apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouterAction {
-    /// Stop application-level remote heartbeats while the near-field link is up.
-    SuspendIrohRemote,
-    ResumeIrohRemote,
     StartWifiDirect,
     StopWifiDirect,
     /// Wi-Fi Direct failed: continue on iroh instead of blocking the user.
@@ -100,7 +104,13 @@ pub struct SmartRouter {
     wifi_started_at: Option<Instant>,
     wifi_last_activity: Option<Instant>,
     route: NearbyRoute,
-    iroh_suspended: bool,
+    /// When `iroh` first appeared to leave `Lan` while still online; only
+    /// commits the downgrade after [`LAN_DOWNGRADE_HYSTERESIS`] has elapsed.
+    lan_downgrade_since: Option<Instant>,
+    pending_iroh_downgrade: Option<ChannelKind>,
+    /// Last Wi-Fi Direct failure, kept for the zero-traffic valve so it can tell
+    /// `WFD_UNSUPPORTED` apart from a plain timeout.
+    wifi_direct_error: Option<String>,
     actions: Vec<RouterAction>,
 }
 
@@ -121,7 +131,9 @@ impl SmartRouter {
             wifi_started_at: None,
             wifi_last_activity: None,
             route: NearbyRoute::Standby,
-            iroh_suspended: false,
+            lan_downgrade_since: None,
+            pending_iroh_downgrade: None,
+            wifi_direct_error: None,
             actions: Vec::new(),
         }
     }
@@ -146,9 +158,24 @@ impl SmartRouter {
         self.wifi_direct == WifiDirectState::Starting
     }
 
-    /// True while remote iroh heartbeats should be suppressed.
-    pub fn iroh_suspended(&self) -> bool {
-        self.iroh_suspended
+    /// True when the iroh control channel is up (LAN, direct P2P or relay).
+    pub fn iroh_online(&self) -> bool {
+        matches!(
+            self.iroh,
+            ChannelKind::Lan | ChannelKind::RemoteP2p | ChannelKind::Relay
+        )
+    }
+
+    /// The last Wi-Fi Direct failure reason, if the last attempt failed.
+    pub fn last_wifi_direct_error(&self) -> Option<&str> {
+        self.wifi_direct_error.as_deref()
+    }
+
+    /// Clears a previously recorded Wi-Fi Direct failure (e.g., once the user
+    /// turns phone Wi-Fi back on mid-session).
+    pub fn clear_wifi_direct_error(&mut self) {
+        self.wifi_direct_error = None;
+        self.fallback_to_iroh = false;
     }
 
     pub fn drain_actions(&mut self) -> Vec<RouterAction> {
@@ -159,7 +186,33 @@ impl SmartRouter {
     pub fn on_event(&mut self, event: RouterEvent, now: Instant) {
         match event {
             RouterEvent::IrohChannel(channel) => {
-                self.iroh = channel;
+                match channel {
+                    ChannelKind::Lan | ChannelKind::Standby => {
+                        self.iroh = channel;
+                        self.lan_downgrade_since = None;
+                        self.pending_iroh_downgrade = None;
+                    }
+                    ChannelKind::RemoteP2p => {
+                        if self.iroh == ChannelKind::Lan {
+                            let since = *self.lan_downgrade_since.get_or_insert(now);
+                            self.pending_iroh_downgrade = Some(channel);
+                            if now.saturating_duration_since(since) >= LAN_DOWNGRADE_HYSTERESIS {
+                                self.iroh = channel;
+                                self.lan_downgrade_since = None;
+                                self.pending_iroh_downgrade = None;
+                            }
+                        } else {
+                            self.iroh = channel;
+                            self.lan_downgrade_since = None;
+                            self.pending_iroh_downgrade = None;
+                        }
+                    }
+                    other => {
+                        self.iroh = other;
+                        self.lan_downgrade_since = None;
+                        self.pending_iroh_downgrade = None;
+                    }
+                }
             }
             RouterEvent::BleConnected => {
                 self.ble_connected = true;
@@ -169,9 +222,9 @@ impl SmartRouter {
             RouterEvent::BleDisconnected => {
                 if self.ble_connected {
                     self.ble_connected = false;
-                    self.ble_lost_at = Some(now);
+                    self.ble_lost_at = None;
                     self.push(RouterAction::Diagnostic(
-                        "BLE link lost; holding remote iroh for 10s".into(),
+                        "BLE link lost; switching immediately to iroh/standby".into(),
                     ));
                 }
             }
@@ -208,7 +261,7 @@ impl SmartRouter {
         if self.wifi_direct == WifiDirectState::Starting {
             if let Some(started) = self.wifi_started_at {
                 if now.saturating_duration_since(started) >= WIFI_DIRECT_SETUP_TIMEOUT {
-                    self.fail_wifi_direct("Wi-Fi Direct setup timed out after 3s");
+                    self.fail_wifi_direct(WIFI_DIRECT_TIMEOUT_REASON);
                 }
             }
         }
@@ -222,21 +275,33 @@ impl SmartRouter {
                 }
             }
         }
-        if !self.ble_connected {
-            if let Some(lost) = self.ble_lost_at {
-                if now.saturating_duration_since(lost) >= BLE_RECONNECT_GRACE {
-                    self.ble_lost_at = None;
-                    self.push(RouterAction::Diagnostic(
-                        "BLE down for 10s; resuming remote iroh P2P".into(),
-                    ));
-                }
+        if let (Some(since), Some(pending)) = (self.lan_downgrade_since, self.pending_iroh_downgrade) {
+            if now.saturating_duration_since(since) >= LAN_DOWNGRADE_HYSTERESIS {
+                self.lan_downgrade_since = None;
+                self.pending_iroh_downgrade = None;
+                self.iroh = pending;
+                self.push(RouterAction::Diagnostic(format!(
+                    "LAN direct unavailable for 5s; downgraded iroh to {}",
+                    pending.label()
+                )));
             }
         }
         self.recompute(now);
     }
 
     /// Pre-warm Wi-Fi Direct. Returns false when the LAN is already the best
-    /// path or BLE is not connected (the caller should keep using iroh).
+    /// path. Phase 1: the Bluetooth link is no longer a prerequisite — the iroh
+    /// control channel alone is enough to exchange WFD signalling.
+    /// Host side: the advertisement reported `Started`, so the peer can now
+    /// associate. Restart the setup clock so the PC really waits for the phone
+    /// the full `WIFI_DIRECT_SETUP_TIMEOUT`, instead of spending that budget on
+    /// access-point startup.
+    pub fn wifi_direct_waiting_for_peer(&mut self, now: Instant) {
+        if self.wifi_direct == WifiDirectState::Starting {
+            self.wifi_started_at = Some(now);
+        }
+    }
+
     pub fn prepare_high_speed(&mut self, now: Instant) -> bool {
         if self.iroh == ChannelKind::Lan {
             self.push(RouterAction::Diagnostic(
@@ -248,14 +313,17 @@ impl SmartRouter {
             self.wifi_last_activity = Some(now);
             return true;
         }
-        if !self.ble_connected {
+        // Without an online control channel there is no way to deliver the
+        // offer, so refuse instead of advertising into the void.
+        if !self.iroh_online() && !self.ble_connected {
             self.push(RouterAction::Diagnostic(
-                "high-speed prewarm ignored: BLE not connected".into(),
+                "high-speed prewarm ignored: no control channel online".into(),
             ));
             return false;
         }
         self.wifi_direct = WifiDirectState::Starting;
         self.fallback_to_iroh = false;
+        self.wifi_direct_error = None;
         self.wifi_started_at = Some(now);
         self.wifi_last_activity = Some(now);
         self.push(RouterAction::StartWifiDirect);
@@ -265,12 +333,16 @@ impl SmartRouter {
 
     fn fail_wifi_direct(&mut self, reason: &str) {
         if self.wifi_direct == WifiDirectState::Off {
+            // Record the failure anyway: the valve wants the reason even when a
+            // watchdog already stopped the attempt.
+            self.wifi_direct_error.get_or_insert_with(|| reason.to_string());
             return;
         }
         self.wifi_direct = WifiDirectState::Off;
         self.fallback_to_iroh = true;
         self.wifi_started_at = None;
         self.wifi_last_activity = None;
+        self.wifi_direct_error = Some(reason.to_string());
         self.push(RouterAction::FallbackToIroh(reason.to_string()));
         self.push(RouterAction::Diagnostic(format!(
             "Wi-Fi Direct failed ({reason}); falling back to iroh"
@@ -282,6 +354,7 @@ impl SmartRouter {
             return;
         }
         self.wifi_direct = WifiDirectState::Off;
+        self.wifi_direct_error = None;
         self.wifi_started_at = None;
         self.wifi_last_activity = None;
         if notify_host {
@@ -318,19 +391,6 @@ impl SmartRouter {
         if next != self.route {
             self.route = next;
             self.push(RouterAction::RouteChanged(next));
-        }
-
-        let in_ble_grace = self
-            .ble_lost_at
-            .map(|lost| now.saturating_duration_since(lost) < BLE_RECONNECT_GRACE)
-            .unwrap_or(false);
-        let should_suspend = (next.is_nearby() || in_ble_grace) && self.iroh != ChannelKind::Lan;
-        if should_suspend && !self.iroh_suspended {
-            self.iroh_suspended = true;
-            self.push(RouterAction::SuspendIrohRemote);
-        } else if !should_suspend && self.iroh_suspended {
-            self.iroh_suspended = false;
-            self.push(RouterAction::ResumeIrohRemote);
         }
     }
 
@@ -374,11 +434,10 @@ mod tests {
         assert!(!router.prepare_high_speed(t0));
         assert!(!router.wifi_direct_starting());
         assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::Lan));
-        assert!(!router.iroh_suspended());
     }
 
     #[test]
-    fn ble_suspends_remote_iroh_until_disconnect_grace_expires() {
+    fn ble_disconnect_switches_to_iroh_in_zero_seconds_without_suspending_iroh() {
         let t0 = Instant::now();
         let mut router = SmartRouter::new();
         router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), t0);
@@ -387,18 +446,9 @@ mod tests {
 
         router.on_event(RouterEvent::BleConnected, at(t0, 1));
         assert_eq!(router.route(), NearbyRoute::Bluetooth);
-        assert!(router.iroh_suspended());
-        assert!(actions(&mut router).contains(&RouterAction::SuspendIrohRemote));
 
         router.on_event(RouterEvent::BleDisconnected, at(t0, 2));
-        router.tick(at(t0, 11));
-        assert_eq!(router.route(), NearbyRoute::Standby);
-        assert!(router.iroh_suspended());
-
-        router.tick(at(t0, 12));
         assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::RemoteP2p));
-        assert!(!router.iroh_suspended());
-        assert!(actions(&mut router).contains(&RouterAction::ResumeIrohRemote));
     }
 
     #[test]
@@ -412,15 +462,54 @@ mod tests {
         assert!(router.wifi_direct_starting());
         assert_eq!(router.route(), NearbyRoute::Bluetooth);
 
-        router.tick(at(t0, 4));
+        router.tick(at(t0, 10));
+        assert!(router.wifi_direct_starting());
+        assert_eq!(router.route(), NearbyRoute::Bluetooth);
+
+        router.tick(at(t0, 72));
         assert!(!router.wifi_direct_starting());
         assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::RemoteP2p));
-        assert!(!router.iroh_suspended());
+        assert_eq!(
+            router.last_wifi_direct_error(),
+            Some(WIFI_DIRECT_TIMEOUT_REASON)
+        );
         let actions = actions(&mut router);
         assert!(actions
             .iter()
             .any(|a| matches!(a, RouterAction::FallbackToIroh(_))));
-        assert!(actions.contains(&RouterAction::ResumeIrohRemote));
+    }
+
+    #[test]
+    fn wifi_direct_prewarm_does_not_require_ble() {
+        let t0 = Instant::now();
+        let mut router = SmartRouter::new();
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), t0);
+        assert!(!router.ble_connected());
+        assert!(router.prepare_high_speed(at(t0, 1)));
+        assert!(router.wifi_direct_starting());
+        let actions = actions(&mut router);
+        assert!(actions.contains(&RouterAction::StartWifiDirect));
+    }
+
+    #[test]
+    fn wifi_direct_host_start_rearms_the_peer_join_window() {
+        let t0 = Instant::now();
+        let mut router = SmartRouter::new();
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), t0);
+        assert!(router.prepare_high_speed(at(t0, 1)));
+        // Access-point startup eats 10s of the original window.
+        router.tick(at(t0, 10));
+        assert!(router.wifi_direct_starting());
+        // The advertisement is up: the phone gets a fresh 70s window from here.
+        router.wifi_direct_waiting_for_peer(at(t0, 11));
+        router.tick(at(t0, 80));
+        assert!(router.wifi_direct_starting());
+        router.tick(at(t0, 82));
+        assert!(!router.wifi_direct_starting());
+        assert_eq!(
+            router.last_wifi_direct_error(),
+            Some(WIFI_DIRECT_TIMEOUT_REASON)
+        );
     }
 
     #[test]
@@ -432,14 +521,42 @@ mod tests {
         assert!(router.prepare_high_speed(at(t0, 1)));
         router.on_event(RouterEvent::WifiDirectReady, at(t0, 2));
         assert_eq!(router.route(), NearbyRoute::WifiDirect);
-        assert!(router.iroh_suspended());
 
         router.on_event(RouterEvent::Activity, at(t0, 10));
-        router.tick(at(t0, 39));
+        router.tick(at(t0, 54));
         assert_eq!(router.route(), NearbyRoute::WifiDirect);
-        router.tick(at(t0, 41));
+        router.tick(at(t0, 56));
         assert!(!router.wifi_direct_active());
         assert_eq!(router.route(), NearbyRoute::Bluetooth);
         assert!(actions(&mut router).contains(&RouterAction::StopWifiDirect));
+    }
+
+    #[test]
+    fn lan_downgrade_requires_5s_hysteresis_while_upgrade_is_immediate() {
+        let t0 = Instant::now();
+        let mut router = SmartRouter::new();
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), t0);
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::RemoteP2p));
+
+        // Upgrade to LAN is immediate.
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::Lan), at(t0, 1));
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::Lan));
+
+        // Transient jitter to RemoteP2p stays on LAN for < 5s.
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), at(t0, 2));
+        router.tick(at(t0, 6));
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::Lan));
+
+        // Re-observing LAN clears the pending downgrade.
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::Lan), at(t0, 6));
+        router.tick(at(t0, 15));
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::Lan));
+
+        // Sustained RemoteP2p for 5s commits the downgrade.
+        router.on_event(RouterEvent::IrohChannel(ChannelKind::RemoteP2p), at(t0, 20));
+        router.tick(at(t0, 24));
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::Lan));
+        router.tick(at(t0, 25));
+        assert_eq!(router.route(), NearbyRoute::Iroh(ChannelKind::RemoteP2p));
     }
 }

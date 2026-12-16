@@ -30,6 +30,12 @@ pub struct WifiDirectOffer {
     pub token: String,
     /// Wall-clock expiry, milliseconds since the Unix epoch.
     pub expires_ms: u64,
+    /// Host WLAN operating frequency in MHz (e.g. 2437 or 5180); 0 if unknown.
+    #[serde(default)]
+    pub frequency_mhz: u32,
+    /// Host SoftAP / Wi-Fi Direct virtual interface BSSID (MAC), if verified.
+    #[serde(default)]
+    pub bssid: Option<String>,
 }
 
 impl WifiDirectOffer {
@@ -46,13 +52,25 @@ impl WifiDirectOffer {
             return Err(CoreError::protocol("Wi-Fi Direct data port is zero"));
         }
         Ok(Self {
-            ssid: format!("AirLoom-{}", random_hex(3)),
+            ssid: format!("DIRECT-AL-{}", random_hex(3)),
             passphrase: random_passphrase(32),
             host_ip,
             port,
             token: random_hex(32),
             expires_ms: now_ms() + WIFI_DIRECT_OFFER_TTL_MS,
+            frequency_mhz: 0,
+            bssid: None,
         })
+    }
+
+    pub fn with_frequency_mhz(mut self, frequency_mhz: u32) -> Self {
+        self.frequency_mhz = frequency_mhz;
+        self
+    }
+
+    pub fn with_bssid(mut self, bssid: Option<String>) -> Self {
+        self.bssid = bssid;
+        self
     }
 
     pub fn validate(&self, now_ms: u64) -> Result<()> {
@@ -120,7 +138,7 @@ mod tests {
     fn generates_valid_unique_offers() {
         let a = WifiDirectOffer::generate("192.168.49.1", 45678).unwrap();
         let b = WifiDirectOffer::generate("192.168.49.1", 45678).unwrap();
-        assert!(a.ssid.starts_with("AirLoom-"));
+        assert!(a.ssid.starts_with("DIRECT-AL-"));
         assert_eq!(a.passphrase.len(), 32);
         assert_eq!(a.token.len(), 64);
         assert_ne!(a.ssid, b.ssid);

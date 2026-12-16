@@ -6,6 +6,7 @@
 
 pub mod ble;
 pub mod ble_link;
+pub mod bt_link;
 pub mod iroh;
 pub mod router;
 pub mod wfd_link;
@@ -22,10 +23,14 @@ use crate::error::Result;
 
 pub use ble::{BleFragmenter, BleReassembler};
 pub use ble_link::BleLink;
+pub use bt_link::BtLink;
 pub use iroh::IrohTransport;
 pub use router::{NearbyRoute, RouterAction, RouterEvent, SmartRouter};
 pub use wfd_link::{WfdConnection, WfdRole};
 pub use wifidirect::WifiDirectOffer;
+
+/// RFCOMM service UUID advertised and scanned by both platforms.
+pub const AIRLOOM_RFCOMM_UUID: &str = "8f0a2c9d-4b6e-4f1a-9e2d-7c5b3a1d0e64";
 
 /// A peer's public identity (iroh endpoint id / Ed25519 public key).
 pub type NodeId = ::iroh::EndpointId;
@@ -122,6 +127,17 @@ pub trait ConnectionHandle: Send + Sync {
     async fn open_bi(&self) -> Result<BiStream>;
 
     async fn accept_bi(&self) -> Result<BiStream>;
+
+    /// Resolves once the underlying channel classification changes, or `None`
+    /// when the connection closes.
+    async fn watch_channel_change(&self) -> Option<ChannelKind> {
+        None
+    }
+
+    /// Human-readable path diagnostics (local/remote addresses & selected path).
+    fn describe_paths(&self) -> String {
+        String::new()
+    }
 
     fn close(&self, reason: &str);
 }

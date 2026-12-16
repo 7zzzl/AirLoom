@@ -174,6 +174,83 @@ impl NotificationDeduper {
     }
 }
 
+/// Default lifetime of a `msg_id` in [`MessageDeduper`].
+pub const MESSAGE_TTL: Duration = Duration::from_secs(600);
+
+/// Cross-channel dedup of delivered messages, keyed by their `msg_id`.
+///
+/// Both the iroh control stream and the Bluetooth stream can carry the same
+/// logical clipboard entry or notification (for example when a link flips
+/// between transports). Every outgoing payload gets a random 128-bit id; the
+/// receiver admits an id once and silently drops repeats for [`MESSAGE_TTL`].
+pub struct MessageDeduper {
+    ttl: Duration,
+    entries: Mutex<HashMap<String, Instant>>,
+}
+
+impl Default for MessageDeduper {
+    fn default() -> Self {
+        Self::new(MESSAGE_TTL)
+    }
+}
+
+impl MessageDeduper {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn ttl(&self) -> Duration {
+        self.ttl
+    }
+
+    /// Removes ids older than the TTL.
+    pub fn prune(&self) {
+        let now = Instant::now();
+        let mut guard = self.lock();
+        guard.retain(|_, seen| now.duration_since(*seen) < self.ttl);
+    }
+
+    /// Records `id`; returns `true` when it was new (not a duplicate).
+    pub fn admit(&self, id: &str) -> bool {
+        self.prune();
+        let mut guard = self.lock();
+        if guard.contains_key(id) {
+            return false;
+        }
+        guard.insert(id.to_string(), Instant::now());
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.prune();
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Random 128-bit identifier rendered as 32 lowercase hex characters.
+pub fn new_msg_id() -> String {
+    use rand::RngCore;
+
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +322,40 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         assert!(!deduper.is_duplicate("k"));
         assert!(deduper.admit("k"));
+    }
+
+    #[test]
+    fn message_deduper_admits_once() {
+        let deduper = MessageDeduper::new(Duration::from_secs(60));
+        let id = new_msg_id();
+        assert_eq!(id.len(), 32);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(deduper.admit(&id));
+        assert!(!deduper.admit(&id));
+        assert!(deduper.admit("other"));
+        assert_eq!(deduper.len(), 2);
+    }
+
+    #[test]
+    fn message_deduper_expires() {
+        let deduper = MessageDeduper::new(Duration::from_millis(30));
+        assert!(deduper.admit("k"));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(deduper.admit("k"));
+    }
+
+    #[test]
+    fn message_deduper_clear_and_prune() {
+        let deduper = MessageDeduper::default();
+        assert!(deduper.is_empty());
+        assert!(deduper.admit("a"));
+        assert_eq!(deduper.len(), 1);
+        deduper.clear();
+        assert!(deduper.is_empty());
+    }
+
+    #[test]
+    fn msg_ids_are_unique() {
+        assert_ne!(new_msg_id(), new_msg_id());
     }
 }

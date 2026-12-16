@@ -5,4 +5,6 @@
     <files-path name="files" path="." />
     <external-files-path name="external_files" path="." />
     <external-path name="external" path="Download/AirLoom/" />
+    <external-path name="external_all" path="." />
+    <root-path name="root_all" path="." />
 </paths>

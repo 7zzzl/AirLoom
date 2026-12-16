@@ -11,6 +11,7 @@ edition = "2021"
 license = "MIT"
 
 [profile.release]
+opt-level = "z"
 lto = "thin"
 codegen-units = 1
 strip = true

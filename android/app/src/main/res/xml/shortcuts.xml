@@ -2,6 +2,6 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <share-target android:targetClass="com.airloom.app.service.ShareProxyActivity">
         <data android:mimeType="*/*" />
-        <category android:name="com.airloom.app.SHARE_TARGET" />
+        <category android:name="@string/share_target_category" />
     </share-target>
 </shortcuts>

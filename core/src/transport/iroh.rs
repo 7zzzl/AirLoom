@@ -76,7 +76,7 @@ impl IrohTransport {
             _ => None,
         };
 
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = Endpoint::builder(presets::N0)
             .alpns(config.alpn.clone())
             .bind_addr(config.bind_addr)
             .map_err(|e| CoreError::transport(format!("invalid bind address: {e}")))?;
@@ -141,6 +141,31 @@ impl IrohTransport {
             })
             .collect()
     }
+
+    /// Notify iroh that host network interfaces changed (e.g. Android 5G <-> Wi-Fi).
+    pub async fn network_change(&self) {
+        self.endpoint.network_change().await;
+    }
+
+    /// Diagnostic summary of what the iroh endpoint currently sees for `peer`.
+    pub async fn describe_remote(&self, peer: NodeId) -> String {
+        let local: Vec<String> = self
+            .endpoint
+            .addr()
+            .addrs
+            .iter()
+            .map(|addr| format!("{addr:?}"))
+            .collect();
+        let remote = match self.endpoint.remote_info(peer).await {
+            Some(info) => info
+                .addrs()
+                .map(|entry| format!("{:?}", entry.addr()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => "none".to_string(),
+        };
+        format!("local=[{}] remote=[{}]", local.join(", "), remote)
+    }
 }
 
 #[async_trait]
@@ -188,6 +213,7 @@ impl Transport for IrohTransport {
             .map_err(|e| CoreError::transport(format!("accept handshake: {e}")))?;
         Ok(Some(Arc::new(IrohConnection {
             conn: Arc::new(connection),
+            endpoint: self.endpoint.clone(),
         }) as Arc<dyn ConnectionHandle>))
     }
 
@@ -217,6 +243,7 @@ impl Transport for IrohTransport {
             .map_err(|e| CoreError::transport(format!("connect: {e}")))?;
         Ok(Arc::new(IrohConnection {
             conn: Arc::new(connection),
+            endpoint: self.endpoint.clone(),
         }))
     }
 
@@ -227,53 +254,92 @@ impl Transport for IrohTransport {
 
 struct IrohConnection {
     conn: Arc<iroh::endpoint::Connection>,
+    endpoint: Endpoint,
 }
 
 impl IrohConnection {
+    fn local_ips(&self) -> Vec<IpAddr> {
+        self.endpoint
+            .addr()
+            .addrs
+            .iter()
+            .filter_map(|addr| match addr {
+                TransportAddr::Ip(sock) => Some(sock.ip()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn classify(&self) -> ChannelKind {
         let paths = self.conn.paths();
-        let mut relay_fallback = false;
-        // QUIC can report the connection before a path is marked selected. Keep
-        // the best available direct candidate so the peer never shows a bogus
-        // "remote P2P" badge while both ends are on the same LAN.
-        let mut ip_fallback: Option<ChannelKind> = None;
+        let local_ips = self.local_ips();
+        let mut selected_kind: Option<ChannelKind> = None;
+        let mut has_any_ip = false;
+        let mut has_lan_ip = false;
+        let mut has_relay = false;
         for path in paths.iter() {
-            if path.is_selected() {
-                return match path.remote_addr() {
-                    TransportAddr::Ip(sock) => {
-                        if is_lan_ip(sock.ip()) {
+            match path.remote_addr() {
+                TransportAddr::Ip(sock) => {
+                    has_any_ip = true;
+                    let lan = is_lan_ip(sock.ip()) || is_same_subnet_any(sock.ip(), &local_ips);
+                    if lan {
+                        has_lan_ip = true;
+                    }
+                    if path.is_selected() {
+                        selected_kind = Some(if lan {
                             ChannelKind::Lan
                         } else {
                             ChannelKind::RemoteP2p
-                        }
+                        });
                     }
-                    TransportAddr::Relay(_) => ChannelKind::Relay,
-                    _ => ChannelKind::RemoteP2p,
-                };
-            }
-            if let TransportAddr::Ip(sock) = path.remote_addr() {
-                let candidate = if is_lan_ip(sock.ip()) {
-                    ChannelKind::Lan
-                } else {
-                    ChannelKind::RemoteP2p
-                };
-                if ip_fallback != Some(ChannelKind::Lan) {
-                    ip_fallback = Some(candidate);
+                }
+                TransportAddr::Relay(_) => {
+                    has_relay = true;
+                    if path.is_selected() {
+                        selected_kind = Some(ChannelKind::Relay);
+                    }
+                }
+                _ => {
+                    if path.is_selected() {
+                        selected_kind = Some(ChannelKind::RemoteP2p);
+                    }
                 }
             }
-            if path.is_relay() {
-                relay_fallback = true;
-            }
         }
-        if let Some(kind) = ip_fallback {
+        // Hotspot / dual-stack stabilization: as long as a direct IP path is
+        // live (not solely Relay) and any open direct path is RFC1918,
+        // link-local (fe80::), or same-subnet, classify stably as `Lan` so a
+        // cellular public IPv6 path never causes `Lan <-> RemoteP2p` jitter.
+        if has_lan_ip && selected_kind != Some(ChannelKind::Relay) {
+            return ChannelKind::Lan;
+        }
+        if let Some(kind) = selected_kind {
             return kind;
         }
-        if relay_fallback {
+        if has_any_ip {
+            ChannelKind::RemoteP2p
+        } else if has_relay {
             ChannelKind::Relay
         } else {
             ChannelKind::Standby
         }
     }
+}
+
+fn is_same_subnet(local: IpAddr, remote: IpAddr) -> bool {
+    match (local, remote) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => {
+            !a.is_unspecified() && !b.is_unspecified() && a.octets()[0..3] == b.octets()[0..3]
+        }
+        (IpAddr::V6(a), IpAddr::V6(b)) => {
+            !a.is_unspecified() && !b.is_unspecified() && a.segments()[0..4] == b.segments()[0..4]
+        }
+        _ => false,
+    }
+}
+
+fn is_same_subnet_any(remote: IpAddr, locals: &[IpAddr]) -> bool {
+    locals.iter().any(|local| is_same_subnet(*local, remote))
 }
 
 fn is_lan_ip(ip: IpAddr) -> bool {
@@ -339,6 +405,32 @@ impl ConnectionHandle for IrohConnection {
             send: Box::new(send) as Box<dyn AsyncWrite + Unpin + Send>,
             recv: Box::new(recv) as Box<dyn AsyncRead + Unpin + Send>,
         })
+    }
+
+    async fn watch_channel_change(&self) -> Option<ChannelKind> {
+        let initial = self.classify();
+        let mut stream = self.conn.paths_stream();
+        let matched = stream.wait_any(|_| self.classify() != initial).await?;
+        drop(matched);
+        Some(self.classify())
+    }
+
+    fn describe_paths(&self) -> String {
+        let parts: Vec<String> = self
+            .conn
+            .paths()
+            .iter()
+            .map(|p| {
+                format!(
+                    "{:?}(sel={},relay={},rtt={}ms)",
+                    p.remote_addr(),
+                    p.is_selected(),
+                    p.is_relay(),
+                    p.rtt().as_millis()
+                )
+            })
+            .collect();
+        parts.join("; ")
     }
 
     fn close(&self, reason: &str) {

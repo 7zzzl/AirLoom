@@ -26,6 +26,9 @@ pub struct Settings {
     pub roots: Vec<RootSetting>,
     pub relay: String,
     pub context_menu: bool,
+    /// Opt-in: allow file/image transfers over metered iroh paths. Off by default
+    /// so the zero-traffic valve never spends mobile data without consent.
+    pub allow_mobile_data_transfers: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +46,7 @@ impl Default for Settings {
             roots: Vec::new(),
             relay: String::new(),
             context_menu: false,
+            allow_mobile_data_transfers: false,
         }
     }
 }

@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AirLoom</title>
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="refine.css" />
   </head>
   <body>
     <div id="app" class="app">
-      <header class="topbar" data-tauri-drag-region>
+      <header class="topbar">
         <div class="topbar-left">
           <button id="state-button" class="island status-island" type="button">
             <span id="state-dot" class="dot dot-unpaired"></span>
@@ -17,7 +18,8 @@
             <span id="pair-cta" class="pair-cta">配对</span>
           </button>
         </div>
-        <div class="topbar-right" data-tauri-drag-region>
+        <div class="topbar-drag" data-tauri-drag-region></div>
+        <div class="topbar-right">
           <div class="island window-island">
             <button id="settings-toggle" class="island-icon" type="button" title="设置" aria-label="设置">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -38,6 +40,12 @@
 
       <main class="content">
         <section id="file-card" class="hero-card">
+          <div id="drop-prompt" class="drop-prompt" aria-hidden="true">
+            <span class="drop-prompt-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+            </span>
+            <span>松手即刻零流量高速发送</span>
+          </div>
           <div class="hero-top">
             <button id="file-head" class="file-head" type="button">
               <span class="hero-badge">
@@ -47,7 +55,10 @@
               </span>
               <span class="hero-copy">
                 <span class="hero-title">文件浏览与传输</span>
-                <span id="file-summary" class="hero-sub">点击展开 · 也可拖入文件发送</span>
+                <span id="file-summary-stack" class="hero-sub-stack">
+                  <span id="file-summary" class="hero-sub">支持拖入本地文件，自动优先零流量高速直传</span>
+                  <span id="file-summary-open" class="hero-sub">点击收起</span>
+                </span>
               </span>
               <span id="file-chevron" class="hero-chevron" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="20" height="20"><path d="m9 6 6 6-6 6" /></svg>
@@ -81,8 +92,9 @@
         <section class="feed">
           <div class="feed-head">
             <div class="chips" id="feed-chips">
-              <button class="chip active" data-filter="all" type="button">全部</button>
+              <span class="chip-pill" aria-hidden="true"></span>
               <button class="chip" data-filter="clipboard" type="button">剪贴板</button>
+              <button class="chip active" data-filter="all" type="button">全部</button>
               <button class="chip" data-filter="notification" type="button">通知</button>
             </div>
             <div class="feed-actions">
@@ -99,7 +111,7 @@
             <div class="feed-empty">
               <div class="empty-stack" aria-hidden="true"><span></span><span></span></div>
               <div class="empty-title">暂无同步记录</div>
-              <div class="empty-sub">手机与电脑的剪贴板、通知和文件会出现在这里</div>
+              <div class="empty-sub">手机与电脑的剪贴板和通知会出现在这里</div>
             </div>
           </div>
         </section>
@@ -110,117 +122,164 @@
       </footer>
     </div>
 
-    <div id="settings-view" class="overlay hidden">
-      <div class="overlay-head">
-        <button id="settings-back" class="round-icon" type="button" aria-label="返回">
-          <svg viewBox="0 0 24 24" width="19" height="19"><path d="m15 18-6-6 6-6" /></svg>
-        </button>
-        <h2>设置</h2>
-        <span class="overlay-spacer"></span>
-      </div>
-      <div class="overlay-body">
-        <section class="group">
-          <div class="group-head">
-            <h3>电源与休眠</h3>
-            <span class="group-badge">互斥</span>
+    <div id="settings-view" class="settings-host hidden" aria-hidden="true">
+      <div id="settings-morph" class="settings-morph">
+        <div id="settings-inner" class="settings-inner">
+          <div class="settings-topbar" data-tauri-drag-region>
+            <button id="settings-back" class="settings-back-btn" type="button" aria-label="返回或关闭">
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <h2 id="settings-title" class="settings-topbar-title">设置</h2>
           </div>
-          <div class="row">
-            <div class="row-text">
-              <span class="row-title">传输防止休眠</span>
-              <span class="row-hint">传输或浏览文件期间保持系统唤醒，结束后倒计时释放</span>
-            </div>
-            <label class="switch">
-              <input id="power-transfer" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <div id="power-timeouts" class="segmented">
-            <label><input type="radio" name="timeout" value="300" />5 分钟</label>
-            <label><input type="radio" name="timeout" value="600" />10 分钟</label>
-            <label><input type="radio" name="timeout" value="1800" />30 分钟</label>
-          </div>
-          <div class="row">
-            <div class="row-text">
-              <span class="row-title">阻止系统休眠</span>
-              <span class="row-hint">持续阻止系统睡眠，允许显示器正常息屏</span>
-            </div>
-            <label class="switch">
-              <input id="power-block" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-        </section>
 
-        <section class="group">
-          <div class="group-head"><h3>同步与系统</h3></div>
-          <div class="row">
-            <span class="row-title">自动同步剪贴板</span>
-            <label class="switch">
-              <input id="set-auto-clipboard" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <div class="row">
-            <span class="row-title">接收手机通知</span>
-            <label class="switch">
-              <input id="set-notifications" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <div class="row">
-            <span class="row-title">右键菜单</span>
-            <label class="switch">
-              <input id="set-context-menu" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <div class="row">
-            <span class="row-title">开机自启</span>
-            <label class="switch">
-              <input id="set-autostart" type="checkbox" />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <div class="row column">
-            <span class="row-title">全局呼出快捷键</span>
-            <input id="set-hotkey" class="input" type="text" placeholder="Alt+Shift+A" />
-          </div>
-        </section>
+          <div id="settings-main-body" class="overlay-body settings-scroll">
+            <button id="open-transfer-history" class="history-entry-card" type="button">
+              <span class="history-entry-left">
+                <span class="history-entry-title">传输记录</span>
+                <span class="history-entry-sub">查看本机收发记录与快速定位文件</span>
+              </span>
+              <span class="history-entry-right">
+                <span id="settings-history-summary" class="history-entry-count">已接收 0 · 已发送 0</span>
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+              </span>
+            </button>
 
-        <section class="group">
-          <div class="group-head"><h3>文件与设备</h3></div>
-          <div class="row column">
-            <span class="row-title">接收文件保存目录</span>
-            <div class="row-inline">
-              <input id="set-save-dir" class="input grow" type="text" readonly />
-              <button id="pick-save-dir" class="small-button" type="button">选择</button>
-            </div>
-          </div>
-          <div class="row column">
-            <div class="row-inline">
-              <span class="row-title grow">允许手机访问的目录</span>
-              <button id="add-root" class="small-button" type="button">添加目录</button>
-            </div>
-            <div id="root-list" class="list-box"></div>
-          </div>
-          <div class="row column">
-            <span class="row-title">已配对设备</span>
-            <div id="peer-list" class="list-box"></div>
-          </div>
-          <div class="row column">
-            <span class="row-title">自定义中继地址（选填）</span>
-            <input
-              id="set-relay"
-              class="input"
-              type="text"
-              placeholder="留空使用官方中继，off 关闭中继"
-            />
-          </div>
-        </section>
+            <section class="group">
+              <div class="group-head"><h3>同步与常用</h3></div>
+              <div class="row">
+                <div class="row-text">
+                  <span class="row-title">自动同步剪贴板</span>
+                  <span class="row-hint">双端复制文字或图片自动静默互传</span>
+                </div>
+                <label class="switch">
+                  <input id="set-auto-clipboard" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <span class="row-title">接收手机通知</span>
+                  <span class="row-hint">同步展示手机推送通知与真实应用图标</span>
+                </div>
+                <label class="switch">
+                  <input id="set-notifications" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="row column">
+                <span class="row-title">默认下载目录</span>
+                <div class="row-inline">
+                  <input id="set-save-dir" class="input grow" type="text" readonly />
+                  <button id="pick-save-dir" class="small-button" type="button">选择</button>
+                </div>
+              </div>
+              <div class="row column">
+                <span class="row-title">本机名称</span>
+                <input id="set-device-name" class="input" type="text" placeholder="AirLoom Windows" />
+              </div>
+            </section>
 
-        <div class="settings-actions">
-          <button id="export-logs" class="small-button" type="button">导出连接日志</button>
-          <button id="save-settings" class="primary-button" type="button">保存设置</button>
+            <section class="group">
+              <div class="group-head">
+                <h3>电源防休眠</h3>
+                <span class="group-badge">互斥</span>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <span class="row-title">传输防止休眠</span>
+                  <span class="row-hint">传输或浏览文件期间保持系统唤醒，结束后倒计时释放</span>
+                </div>
+                <label class="switch">
+                  <input id="power-transfer" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div id="power-timeouts" class="segmented">
+                <label><input type="radio" name="timeout" value="300" />5 分钟</label>
+                <label><input type="radio" name="timeout" value="600" />10 分钟</label>
+                <label><input type="radio" name="timeout" value="1800" />30 分钟</label>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <span class="row-title">阻止系统休眠</span>
+                  <span class="row-hint">持续阻止系统睡眠，允许显示器正常息屏</span>
+                </div>
+                <label class="switch">
+                  <input id="power-block" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </section>
+
+            <section class="group">
+              <div class="group-head"><h3>设备与高级</h3></div>
+              <div class="row column">
+                <span class="row-title">已配对手机</span>
+                <div id="peer-list" class="list-box"></div>
+              </div>
+              <div class="row column">
+                <div class="row-inline">
+                  <span class="row-title grow">允许手机访问的目录</span>
+                  <button id="add-root" class="small-button" type="button">添加目录</button>
+                </div>
+                <div id="root-list" class="list-box"></div>
+              </div>
+              <div class="row">
+                <span class="row-title">右键菜单快速发送</span>
+                <label class="switch">
+                  <input id="set-context-menu" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="row">
+                <span class="row-title">开机自启</span>
+                <label class="switch">
+                  <input id="set-autostart" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="row column">
+                <span class="row-title">全局呼出快捷键</span>
+                <input id="set-hotkey" class="input" type="text" placeholder="Alt+Shift+A" />
+              </div>
+              <div class="row column">
+                <span class="row-title">自定义中继地址（选填）</span>
+                <input
+                  id="set-relay"
+                  class="input"
+                  type="text"
+                  placeholder="留空使用官方中继，off 关闭中继"
+                />
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <span class="row-title">允许使用移动数据传输文件</span>
+                  <span class="row-hint">默认关闭：大文件优先局域网或 Wi-Fi Direct 零流量发送</span>
+                </div>
+                <label class="switch">
+                  <input id="set-mobile-data" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </section>
+
+            <div class="settings-actions">
+              <button id="save-settings" class="primary-button grow-save" type="button">保存设置</button>
+            </div>
+            <button id="settings-version-footer" class="settings-version-footer" type="button">AirLoom 0.1.0</button>
+          </div>
+
+          <div id="settings-history-body" class="overlay-body settings-scroll hidden">
+            <div class="history-head-row">
+              <div class="chips history-chips" id="history-chips">
+                <span class="chip-pill" aria-hidden="true"></span>
+                <button class="chip active" data-tab="receive" type="button">已接收</button>
+                <button class="chip" data-tab="send" type="button">已发送</button>
+              </div>
+              <button id="clear-transfer-history" class="soft-button subtle" type="button">清空记录</button>
+            </div>
+            <div id="history-list" class="history-list"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -228,20 +287,29 @@
     <div id="qr-modal" class="modal hidden">
       <div class="modal-card qr-card">
         <div class="modal-head">
-          <h3>扫码配对</h3>
+          <h3>配对</h3>
           <button id="qr-close" class="round-icon" type="button" aria-label="关闭">
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="m7 7 10 10M17 7 7 17" /></svg>
           </button>
         </div>
-        <p class="modal-hint">在 AirLoom Android 上扫描此二维码<br />配对码一次有效</p>
+        <p class="modal-hint">先点下方「打开系统蓝牙设置」，在 Windows 设置里把手机配对好（手机与电脑的系统配对框都点「配对/允许」）；再让手机扫描此二维码或输入下方 6 位配对码。配对完成后会自动连接</p>
         <img id="qr-image" class="qr-image" alt="配对二维码" />
         <div id="qr-relay" class="qr-relay hidden"></div>
         <div id="qr-code" class="qr-code">------</div>
+        <div id="qr-status" class="qr-status hidden"></div>
         <div id="qr-device" class="qr-device"></div>
         <div class="modal-actions">
+          <button id="qr-bt-settings" class="small-button" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="m7 7 10 10-5 5V2l5 5L7 17" /></svg>
+            打开系统蓝牙设置
+          </button>
+          <button id="qr-manual-connect" class="small-button" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M8 12h8M12 8v8" /></svg>
+            手动直连蓝牙
+          </button>
           <button id="qr-copy" class="small-button" type="button">
             <svg viewBox="0 0 24 24" width="15" height="15"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></svg>
-            复制配对链接
+            复制配对码
           </button>
           <button id="qr-refresh" class="small-button" type="button">
             <svg viewBox="0 0 24 24" width="15" height="15"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
@@ -251,26 +319,43 @@
       </div>
     </div>
 
-    <div id="feed-detail-modal" class="modal hidden">
-      <div class="modal-card feed-detail-card">
-        <div class="modal-head">
-          <div class="feed-detail-head">
-            <div id="detail-icon" class="app-icon detail-icon"></div>
+    <div id="feed-detail-modal" class="detail-overlay hidden" aria-hidden="true">
+      <div id="feed-detail-card" class="detail-modal-card">
+        <div class="detail-card-head">
+          <div class="detail-head-left">
+            <div id="detail-icon" class="app-icon detail-icon hidden"></div>
             <div>
-              <div id="detail-app" class="detail-app">通知</div>
+              <div id="detail-app" class="detail-app">剪贴板详情</div>
               <div id="detail-meta" class="detail-meta"></div>
             </div>
           </div>
-          <button id="detail-close" class="icon-button" type="button" aria-label="关闭">
-            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
+          <div id="detail-count" class="detail-count"></div>
         </div>
-        <h3 id="detail-title" class="detail-title">通知</h3>
-        <div id="detail-body" class="detail-body"></div>
+        <h3 id="detail-title" class="detail-title hidden">通知</h3>
+        <div id="detail-body" class="detail-text-box"></div>
         <div id="detail-images" class="detail-images hidden"></div>
-        <div class="modal-actions">
+        <div class="detail-actions">
+          <button id="detail-close" class="soft-button detail-btn-close" type="button">关闭</button>
           <button id="detail-save-images" class="soft-button hidden" type="button">保存图片</button>
-          <button id="detail-copy" class="primary-button" type="button">复制内容</button>
+          <button id="detail-copy" class="primary-button detail-btn-copy" type="button">复制全部</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="card-menu-popover" class="card-menu-popover hidden" role="menu">
+      <button id="card-menu-pin" class="card-menu-item" type="button">置顶</button>
+      <button id="card-menu-delete" class="card-menu-item danger" type="button">删除</button>
+    </div>
+
+    <div id="wfd-modal" class="modal hidden">
+      <div class="modal-card wfd-card">
+        <div class="wfd-head">
+          <span class="wfd-spinner" aria-hidden="true"></span>
+          <h3>正在准备 Wi-Fi Direct 零流量通道…</h3>
+        </div>
+        <p class="modal-hint">首次直连约需数秒，请保持手机亮屏且 Wi-Fi 开关已开启（无需连接路由器）</p>
+        <div class="modal-actions">
+          <button id="wfd-cancel" class="small-button" type="button">取消</button>
         </div>
       </div>
     </div>

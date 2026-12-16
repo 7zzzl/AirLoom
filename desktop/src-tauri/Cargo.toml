@@ -27,15 +27,24 @@ winreg = "0.56"
 windows = { version = "0.62", features = [
     "Devices_Bluetooth",
     "Devices_Bluetooth_Advertisement",
-    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Bluetooth_Rfcomm",
+    "Devices_Enumeration",
+    "Devices_Radios",
     "Devices_WiFiDirect",
     "Foundation",
     "Foundation_Collections",
+    "Networking",
+    "Networking_Sockets",
     "Security_Credentials",
     "Storage_Streams",
+    "Win32_Devices_Bluetooth",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_System_Com",
     "Win32_System_DataExchange",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
@@ -47,3 +56,9 @@ windows = { version = "0.62", features = [
 
 [profile.dev]
 incremental = true
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true

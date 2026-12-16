@@ -19,18 +19,15 @@ object NotificationHelper {
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_SERVICE, context.getString(R.string.channel_service), NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(CHANNEL_SERVICE, context.getString(R.string.channel_service), NotificationManager.IMPORTANCE_MIN).apply {
                 setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
             },
         )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_SYNC, context.getString(R.string.channel_sync), NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-            },
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_REMOTE, context.getString(R.string.channel_remote), NotificationManager.IMPORTANCE_DEFAULT),
-        )
+        runCatching { nm.deleteNotificationChannel(CHANNEL_SYNC) }
+        runCatching { nm.deleteNotificationChannel(CHANNEL_REMOTE) }
     }
 
     fun serviceNotification(context: Context, title: String, text: String): Notification =
@@ -38,6 +35,8 @@ object NotificationHelper {
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle(title)
             .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(
@@ -51,33 +50,10 @@ object NotificationHelper {
             .build()
 
     fun postRemote(context: Context, packageName: String, title: String, body: String) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pi = PendingIntent.getActivity(
-            context,
-            packageName.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_REMOTE)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title.ifBlank { packageName })
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-        runCatching { nm.notify(packageName.hashCode() and 0x0FFFFFFF, notification) }
+        // 0-notification silent background mode: never post Android system notifications.
     }
 
     fun notifySync(context: Context, title: String, text: String) {
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val n = NotificationCompat.Builder(context, CHANNEL_SYNC)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setAutoCancel(true)
-            .build()
-        runCatching { nm.notify((System.currentTimeMillis() and 0xFFFF).toInt(), n) }
+        // 0-notification silent background mode: never post Android system notifications.
     }
 }

@@ -16,13 +16,39 @@ android {
         versionName = "0.1.0"
         ndk {
             // The Rust core is only cross-compiled for arm64-v8a.
+            abiFilters.clear()
             abiFilters += listOf("arm64-v8a")
         }
     }
 
     buildTypes {
+        debug {
+            resValue("string", "app_name", "AirLoom")
+            resValue("string", "share_target_category", "com.airloom.app.SHARE_TARGET")
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            isJniDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "app_name", "AirLoom")
+            resValue("string", "share_target_category", "com.airloom.app.SHARE_TARGET")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+        create("beta") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            isJniDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".beta"
+            resValue("string", "app_name", "AirLoom 测试版")
+            resValue("string", "share_target_category", "com.airloom.app.beta.SHARE_TARGET")
+            matchingFallbacks += listOf("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -38,6 +64,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     packaging {

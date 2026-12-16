@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
  */
 
 // -- Canvas / surfaces -------------------------------------------------------------------
-val AirCanvas = Color(0xFFECEFF4)
+val AirCanvas = Color(0xFFF4F6F9)
 val AirCard = Color(0xFFFFFFFF)
 val AirCardTint = Color(0xFFF5F9FF)
 

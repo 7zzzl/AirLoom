@@ -18,7 +18,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::error::{CoreError, Result};
 
-use super::ble::{BleFragmenter, BleReassembler};
+use super::ble::{BleFragmenter, BleReassembler, BLE_MAX_MESSAGE};
 
 /// BLE control-plane protocol version.
 pub const BLE_LINK_VERSION: u8 = 1;
@@ -52,13 +52,25 @@ pub struct BleLink {
 impl BleLink {
     /// Creates a fresh link. `mtu` is the negotiated ATT payload size.
     pub fn new(local: EndpointId, secret: [u8; 32], mtu: usize) -> Self {
+        Self::new_with_limit(local, secret, mtu, BLE_MAX_MESSAGE)
+    }
+
+    /// Creates a link that accepts logical frames up to `max_message` bytes.
+    ///
+    /// Classic-Bluetooth RFCOMM streams use a larger budget than GATT.
+    pub fn new_with_limit(
+        local: EndpointId,
+        secret: [u8; 32],
+        mtu: usize,
+        max_message: usize,
+    ) -> Self {
         Self {
             local,
             secret,
             peer: None,
             key: None,
-            fragmenter: BleFragmenter::new(mtu),
-            reassembler: BleReassembler::new(),
+            fragmenter: BleFragmenter::with_limit(mtu, max_message),
+            reassembler: BleReassembler::with_limit(max_message),
         }
     }
 
@@ -86,12 +98,14 @@ impl BleLink {
         };
         let bytes = serde_json::to_vec(&hello)?;
         let out = self.fragmenter.fragment(&bytes)?;
+        let mtu = self.fragmenter.mtu();
+        let limit = self.fragmenter.max_message();
         self.peer = Some(peer);
         // The client knows the peer id up front, so it can switch to the
         // encrypted key immediately; the host reply is already sealed.
         self.key = Some(key);
-        self.fragmenter = BleFragmenter::with_key(self.fragmenter.mtu(), key);
-        self.reassembler = BleReassembler::with_key(key);
+        self.fragmenter = BleFragmenter::with_key_and_limit(mtu, key, limit);
+        self.reassembler = BleReassembler::with_key_and_limit(key, limit);
         Ok(out)
     }
 
@@ -131,8 +145,10 @@ impl BleLink {
 
         self.peer = Some(peer);
         self.key = Some(key);
-        self.fragmenter = BleFragmenter::with_key(self.fragmenter.mtu(), key);
-        self.reassembler = BleReassembler::with_key(key);
+        let mtu = self.fragmenter.mtu();
+        let limit = self.fragmenter.max_message();
+        self.fragmenter = BleFragmenter::with_key_and_limit(mtu, key, limit);
+        self.reassembler = BleReassembler::with_key_and_limit(key, limit);
 
         let reply = Hello {
             v: BLE_LINK_VERSION,
@@ -160,14 +176,21 @@ impl BleLink {
 
     /// Drops partial frames after a disconnect.
     pub fn reset(&mut self) {
+        let mtu = self.fragmenter.mtu();
+        let limit = self.fragmenter.max_message();
         self.key = None;
         self.peer = None;
-        self.fragmenter = BleFragmenter::new(self.fragmenter.mtu());
-        self.reassembler = BleReassembler::new();
+        self.fragmenter = BleFragmenter::with_limit(mtu, limit);
+        self.reassembler = BleReassembler::with_limit(limit);
     }
 
     pub fn mtu(&self) -> usize {
         self.fragmenter.mtu()
+    }
+
+    /// Largest logical frame this link will accept.
+    pub fn max_message(&self) -> usize {
+        self.fragmenter.max_message()
     }
 }
 

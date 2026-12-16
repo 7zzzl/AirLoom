@@ -1,6 +1,6 @@
 //! Shared desktop state, core lifecycle and host callbacks.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::clipboard_win::ClipContent;
 use crate::feed::{self, FeedItem};
+use crate::history::{self, TransferRecord};
 use crate::power::PowerManager;
 use crate::settings::{data_root, Settings};
 
@@ -26,6 +27,10 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub core: Mutex<Option<Arc<AirLoomCore>>>,
     pub feed: Mutex<VecDeque<FeedItem>>,
+    pub feed_loaded: AtomicBool,
+    pub history: Mutex<Vec<TransferRecord>>,
+    pub history_loaded: AtomicBool,
+    pub icon_cache: Mutex<HashMap<String, String>>,
     pub power: Arc<PowerManager>,
     pub browse_active: Arc<AtomicBool>,
     clip_guard: Mutex<Option<ClipGuard>>,
@@ -43,6 +48,10 @@ impl AppState {
             settings: Mutex::new(settings),
             core: Mutex::new(None),
             feed: Mutex::new(VecDeque::new()),
+            feed_loaded: AtomicBool::new(false),
+            history: Mutex::new(Vec::new()),
+            history_loaded: AtomicBool::new(false),
+            icon_cache: Mutex::new(HashMap::new()),
             power,
             browse_active: Arc::new(AtomicBool::new(false)),
             clip_guard: Mutex::new(None),
@@ -98,6 +107,19 @@ pub fn outbox_dir() -> PathBuf {
     data_root().join("core").join("outbox")
 }
 
+/// Removes leftover staged upload copies in `outbox/` on cold start.
+pub fn clean_outbox_dir() {
+    let dir = outbox_dir();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
 fn default_roots() -> Vec<(String, PathBuf)> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -107,12 +129,22 @@ fn default_roots() -> Vec<(String, PathBuf)> {
         for (id, name) in [
             ("desktop", "Desktop"),
             ("downloads", "Downloads"),
-            ("pictures", "Pictures"),
             ("documents", "Documents"),
+            ("pictures", "Pictures"),
         ] {
             let path = home.join(name);
             if path.is_dir() {
                 roots.push((id.to_string(), path));
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        for letter in b'A'..=b'Z' {
+            let ch = letter as char;
+            let drive = PathBuf::from(format!("{ch}:\\"));
+            if drive.is_dir() {
+                roots.push((format!("drive-{}", ch.to_ascii_lowercase()), drive));
             }
         }
     }
@@ -164,13 +196,18 @@ pub fn build_core_config(settings: &Settings) -> Result<CoreConfig, String> {
 }
 
 pub async fn start_core(app: &AppHandle) -> Result<Arc<AirLoomCore>, String> {
+    clean_outbox_dir();
     let state = app.state::<AppState>();
     let settings = state.settings();
     let config = build_core_config(&settings)?;
     let core = AirLoomCore::start(config)
         .await
         .map_err(|err| err.to_string())?;
-    core.set_callbacks(Arc::new(DesktopCallbacks { app: app.clone() }));
+    core.set_callbacks(Arc::new(DesktopCallbacks {
+        app: app.clone(),
+        iroh_was_online: AtomicBool::new(false),
+    }));
+    core.set_allow_mobile_data(settings.allow_mobile_data_transfers);
     *state.core.lock().unwrap() = Some(core.clone());
     let _ = app.emit("core-ready", ());
     Ok(core)
@@ -270,11 +307,31 @@ pub fn on_local_clipboard_changed(app: AppHandle) {
 
 struct DesktopCallbacks {
     app: AppHandle,
+    iroh_was_online: AtomicBool,
 }
 
 impl CoreCallbacks for DesktopCallbacks {
     fn on_peer_state(&self, peer: Option<PeerSnapshot>) {
-        let _ = self.app.emit("peer-state", peer);
+        let _ = self.app.emit("peer-state", &peer);
+        let iroh_now = peer.as_ref().is_some_and(|p| {
+            p.online
+                && matches!(
+                    p.channel,
+                    airloom_core::ChannelKind::Lan
+                        | airloom_core::ChannelKind::RemoteP2p
+                        | airloom_core::ChannelKind::Relay
+                )
+        });
+        let became_online = !self.iroh_was_online.swap(iroh_now, Ordering::SeqCst) && iroh_now;
+        if became_online {
+            crate::bluetooth::on_iroh_peer_online(&self.app);
+        }
+        if peer.is_some() {
+            crate::bluetooth::maybe_notice(&self.app);
+            // System pairing is triggered only by the pairing-marker watcher
+            // (phone advertising the PC's pairing code), never by iroh peer
+            // events.
+        }
     }
 
     fn on_clipboard_text(&self, text: String) {
@@ -310,10 +367,11 @@ impl CoreCallbacks for DesktopCallbacks {
             .clone()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| notification.package.clone());
-        let icon = notification
-            .icon_png
-            .as_deref()
-            .and_then(feed::icon_data_url);
+        let icon = feed::resolve_cached_icon(
+            &self.app,
+            &notification.package,
+            notification.icon_png.as_deref(),
+        );
         let latency_ms = (notification.posted_ms > 0)
             .then(|| feed::now_ms().saturating_sub(notification.posted_ms));
         let images = notification
@@ -404,48 +462,45 @@ impl CoreCallbacks for DesktopCallbacks {
         let state = self.app.state::<AppState>();
         state.update_power_busy();
         let _ = self.app.emit("transfer", &update);
-        if matches!(
-            update.state,
-            TransferState::Completed | TransferState::Failed | TransferState::Cancelled
-        ) {
-            let direction = if update.direction == airloom_core::TransferDirection::Send {
-                "发送"
-            } else {
-                "接收"
-            };
-            feed::push(
+        if update.state == TransferState::Completed {
+            let channel = update.channel.clone().unwrap_or_else(|| {
+                let peer_ch = state
+                    .core()
+                    .and_then(|core| core.status().peer.map(|peer| peer.channel_label))
+                    .unwrap_or_default();
+                if peer_ch.is_empty() {
+                    "远程".to_string()
+                } else {
+                    peer_ch
+                }
+            });
+            history::push(
                 &self.app,
-                FeedItem {
-                    id: feed::new_id(),
+                TransferRecord {
+                    id: update.transfer_id.clone(),
+                    name: update.name.clone(),
+                    size: update.total,
                     ts: feed::now_ms(),
-                    kind: "file".into(),
-                    title: format!("{direction} · {}", update.name),
-                    text: Some(match &update.error {
-                        Some(err) => format!("失败：{err}"),
-                        None => {
-                            if update.state == TransferState::Cancelled {
-                                "已取消".to_string()
-                            } else {
-                                format!("已完成 · {} 字节", update.transferred)
-                            }
-                        }
-                    }),
-                    preview: None,
-                    path: None,
-                    source: "peer".into(),
-                    width: 0,
-                    height: 0,
-                    raw: None,
-                    ..Default::default()
+                    direction: if update.direction == airloom_core::TransferDirection::Send {
+                        "send".to_string()
+                    } else {
+                        "receive".to_string()
+                    },
+                    channel,
+                    path: update.saved_path.clone(),
                 },
             );
         }
     }
 
-    fn on_nearby_chunk(&self, data: Vec<u8>) {
-        if !crate::nearby::send_chunk(&data) {
-            crate::nearby::note("debug", "BLE chunk dropped: no GATT client");
+    fn on_bluetooth_bytes(&self, data: Vec<u8>) {
+        if !crate::bluetooth::send_bytes(data) {
+            crate::nearby::note("debug", "BT chunk dropped: no RFCOMM link");
         }
+    }
+
+    fn on_bluetooth_state(&self, connected: bool) {
+        crate::bluetooth::on_core_state(&self.app, connected);
     }
 
     fn on_wfd_chunk(&self, data: Vec<u8>) {
@@ -458,10 +513,26 @@ impl CoreCallbacks for DesktopCallbacks {
         crate::nearby::prepare_from_peer(&self.app);
     }
 
+    fn on_wifi_direct_stop(&self, reason: String) {
+        crate::nearby::stop_from_core(&reason);
+    }
+
+    fn on_wifi_direct_peer_abort(&self, reason: String) {
+        crate::nearby::peer_abort(&reason);
+    }
+
     fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
         crate::nearby::note(
             "debug",
             format!("peer offered Wi-Fi Direct {}:{}", offer.host_ip, offer.port),
         );
+    }
+
+    fn on_wfd_waiting(&self, waiting: bool) {
+        let _ = self.app.emit("wfd-waiting", waiting);
+    }
+
+    fn on_bt_wake(&self) {
+        crate::bluetooth::on_bt_wake(&self.app);
     }
 }

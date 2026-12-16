@@ -40,6 +40,7 @@ pub struct BleFragmenter {
     mtu: usize,
     next_id: u32,
     key: Option<[u8; 32]>,
+    max_message: usize,
 }
 
 impl Default for BleFragmenter {
@@ -50,15 +51,28 @@ impl Default for BleFragmenter {
 
 impl BleFragmenter {
     pub fn new(mtu: usize) -> Self {
+        Self::with_limit(mtu, BLE_MAX_MESSAGE)
+    }
+
+    /// Like [`Self::new`], but allows frames up to `max_message` bytes.
+    ///
+    /// RFCOMM streams reuse this fragmenter with a much larger budget than a
+    /// GATT notification link.
+    pub fn with_limit(mtu: usize, max_message: usize) -> Self {
         Self {
             mtu: mtu.max(BLE_HEADER_LEN + 1),
             next_id: 1,
             key: None,
+            max_message: max_message.max(1),
         }
     }
 
     pub fn with_key(mtu: usize, key: [u8; 32]) -> Self {
-        let mut fragmenter = Self::new(mtu);
+        Self::with_key_and_limit(mtu, key, BLE_MAX_MESSAGE)
+    }
+
+    pub fn with_key_and_limit(mtu: usize, key: [u8; 32], max_message: usize) -> Self {
+        let mut fragmenter = Self::with_limit(mtu, max_message);
         fragmenter.key = Some(key);
         fragmenter
     }
@@ -67,11 +81,16 @@ impl BleFragmenter {
         self.mtu
     }
 
+    pub fn max_message(&self) -> usize {
+        self.max_message
+    }
+
     pub fn fragment(&mut self, message: &[u8]) -> Result<Vec<Vec<u8>>> {
-        if message.len() > BLE_MAX_MESSAGE {
+        if message.len() > self.max_message {
             return Err(CoreError::protocol(format!(
-                "BLE frame is {} bytes, limit is {BLE_MAX_MESSAGE}",
-                message.len()
+                "BLE frame is {} bytes, limit is {}",
+                message.len(),
+                self.max_message
             )));
         }
         let mut flags = 0u8;
@@ -136,6 +155,7 @@ impl Assembly {
 pub struct BleReassembler {
     key: Option<[u8; 32]>,
     entries: HashMap<u32, Assembly>,
+    max_message: usize,
 }
 
 impl Default for BleReassembler {
@@ -146,17 +166,30 @@ impl Default for BleReassembler {
 
 impl BleReassembler {
     pub fn new() -> Self {
+        Self::with_limit(BLE_MAX_MESSAGE)
+    }
+
+    /// Like [`Self::new`], but accepts frames up to `max_message` bytes.
+    pub fn with_limit(max_message: usize) -> Self {
         Self {
             key: None,
             entries: HashMap::new(),
+            max_message: max_message.max(1),
         }
     }
 
     pub fn with_key(key: [u8; 32]) -> Self {
-        Self {
-            key: Some(key),
-            entries: HashMap::new(),
-        }
+        Self::with_key_and_limit(key, BLE_MAX_MESSAGE)
+    }
+
+    pub fn with_key_and_limit(key: [u8; 32], max_message: usize) -> Self {
+        let mut reassembler = Self::with_limit(max_message);
+        reassembler.key = Some(key);
+        reassembler
+    }
+
+    pub fn max_message(&self) -> usize {
+        self.max_message
     }
 
     pub fn inflight(&self) -> usize {
@@ -198,7 +231,7 @@ impl BleReassembler {
         }
         let part = packet[BLE_HEADER_LEN..].to_vec();
         entry.bytes += part.len();
-        if entry.bytes > BLE_MAX_MESSAGE + 64 {
+        if entry.bytes > self.max_message.saturating_add(64) {
             self.entries.remove(&msg_id);
             return Err(CoreError::protocol("BLE message exceeds size limit"));
         }
@@ -215,7 +248,7 @@ impl BleReassembler {
             payload
                 .extend_from_slice(&part.ok_or_else(|| CoreError::protocol("missing fragment"))?);
         }
-        if payload.len() > BLE_MAX_MESSAGE + 64 {
+        if payload.len() > self.max_message.saturating_add(64) {
             return Err(CoreError::protocol("reassembled BLE frame too large"));
         }
         let plaintext = if entry.flags & FLAG_ENCRYPTED != 0 {
@@ -226,7 +259,7 @@ impl BleReassembler {
         } else {
             payload
         };
-        if plaintext.len() > BLE_MAX_MESSAGE {
+        if plaintext.len() > self.max_message {
             return Err(CoreError::protocol("BLE payload too large"));
         }
         Ok(Some(plaintext))
@@ -344,5 +377,23 @@ mod tests {
     fn rejects_oversized_logical_frame() {
         let oversized = vec![0u8; BLE_MAX_MESSAGE + 1];
         assert!(BleFragmenter::default().fragment(&oversized).is_err());
+    }
+
+    #[test]
+    fn configurable_limit_streams_larger_frames() {
+        let now = Instant::now();
+        let payload = vec![0x5Au8; BLE_MAX_MESSAGE + 1024];
+        assert!(BleFragmenter::default().fragment(&payload).is_err());
+
+        let mut fragmenter = BleFragmenter::with_limit(256, 8 * 1024 * 1024);
+        let packets = fragmenter.fragment(&payload).unwrap();
+        assert!(packets.len() > 1);
+
+        let mut reassembler = BleReassembler::with_limit(8 * 1024 * 1024);
+        let mut complete = None;
+        for packet in &packets {
+            complete = reassembler.push(packet, now).unwrap();
+        }
+        assert_eq!(complete.unwrap(), payload);
     }
 }

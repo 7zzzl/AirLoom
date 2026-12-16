@@ -22,6 +22,7 @@ chacha20poly1305 = "0.10"
 curve25519-dalek = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 hex = "0.4"
+hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 iroh = { version = "1.7.0", features = ["tls-ring"] }
 rand = "0.9"

@@ -89,12 +89,13 @@ impl FileAccess {
             }
             let canonical = path.canonicalize()?;
             let id = sanitize_root_id(&id);
+            let label = canonical
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| clean_drive_label(&canonical));
             roots.push(RootEntry {
                 id,
-                label: canonical
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| canonical.display().to_string()),
+                label,
                 path: canonical,
             });
         }
@@ -190,6 +191,17 @@ impl FileAccess {
             .decode()
             .map_err(|e| CoreError::Transfer(format!("decode {}: {e}", path.display())))?;
         encode_thumbnail(&img, max.max(1))
+    }
+}
+
+fn clean_drive_label(path: &Path) -> String {
+    let raw = path.display().to_string();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let trimmed = stripped.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        stripped.to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -392,6 +404,32 @@ impl OutputDir {
     /// Removes leftovers for a cancelled transfer.
     pub fn discard(final_path: &Path) {
         let _ = std::fs::remove_file(Self::part_path(final_path));
+    }
+
+    /// Removes any orphan `.airloom-part` temporary files inside `output_dir`
+    /// left behind by crashed/killed transfers. Never deletes completed files.
+    pub fn clean_stale_parts(&self) -> usize {
+        let mut removed = 0usize;
+        let mut stack = vec![self.root.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".airloom-part"))
+                    && std::fs::remove_file(&path).is_ok()
+                {
+                    removed += 1;
+                }
+            }
+        }
+        removed
     }
 }
 
