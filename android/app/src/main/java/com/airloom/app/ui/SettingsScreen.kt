@@ -18,6 +18,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,10 +78,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -152,6 +155,7 @@ import com.airloom.app.ui.theme.AirSub
 import com.airloom.app.ui.theme.PillShape
 import com.airloom.app.ui.theme.airCard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.airloom_core.FfiStatus
@@ -168,6 +172,42 @@ private val Ink = AirInk
 private val Muted = AirSub
 private val Faint = AirFaint
 private val Line = AirLine
+
+/** Unified rounded press feedback for every list row (whitelist + settings). */
+private val RowRestColor = Color(0xFFFFFFFF)
+private val RowPressColor = Color(0xFFECEFF4)
+private val RowShape = RoundedCornerShape(14.dp)
+private const val ROW_OUTER_MARGIN_DP = 12
+
+/**
+ * Rounded, ripple-free press surface: 12.dp outer side margin, 14.dp clip, #ECEFF4 while
+ * pressed and #FFFFFF at rest. The default rectangular ripple is disabled via indication = null.
+ */
+@Composable
+private fun Modifier.rowPressContainer(
+    outerHorizontal: Dp = ROW_OUTER_MARGIN_DP.dp,
+    onClick: (() -> Unit)? = null,
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val background by animateColorAsState(
+        targetValue = if (onClick != null && pressed) RowPressColor else RowRestColor,
+        animationSpec = tween(durationMillis = 100),
+        label = "row-press-bg",
+    )
+    var modifier = this
+        .padding(horizontal = outerHorizontal)
+        .clip(RowShape)
+        .background(background)
+    if (onClick != null) {
+        modifier = modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+        )
+    }
+    return modifier
+}
 
 enum class SettingsPage {
     MAIN,
@@ -312,17 +352,20 @@ fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp)
                 .airCard(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RowShape,
                     elevation = 8.dp,
                     color = AirCard,
                     outline = AirHairline,
                 )
-                .clip(RoundedCornerShape(20.dp))
-                .clickable {
-                    onHistoryTabChange("receive")
-                    onNavigatePage(SettingsPage.HISTORY)
-                }
+                .rowPressContainer(
+                    outerHorizontal = 0.dp,
+                    onClick = {
+                        onHistoryTabChange("receive")
+                        onNavigatePage(SettingsPage.HISTORY)
+                    },
+                )
                 .padding(horizontal = 18.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -350,8 +393,8 @@ fun SettingsScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { onNavigatePage(SettingsPage.CLIPBOARD) }
-                    .padding(vertical = 6.dp),
+                    .rowPressContainer(onClick = { onNavigatePage(SettingsPage.CLIPBOARD) })
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -421,8 +464,8 @@ fun SettingsScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { inspectingPeer = peer }
-                            .padding(vertical = 7.dp),
+                            .rowPressContainer(onClick = { inspectingPeer = peer })
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -759,20 +802,17 @@ private fun TransferHistoryPanel(
                 shown.forEach { item ->
                     androidx.compose.runtime.key(item.id) {
                         val isReceive = item.direction == "receive"
+                        val openClick: (() -> Unit)? = if (isReceive) {
+                            { CoreHolder.openReceivedFile(context, item)?.let(onToast) }
+                        } else {
+                            null
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .airCard(shape = RoundedCornerShape(16.dp), elevation = 4.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .then(
-                                    if (isReceive) {
-                                        Modifier.clickable {
-                                            CoreHolder.openReceivedFile(context, item)?.let(onToast)
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
+                                .padding(horizontal = 12.dp)
+                                .airCard(shape = RowShape, elevation = 4.dp)
+                                .rowPressContainer(outerHorizontal = 0.dp, onClick = openClick)
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -900,8 +940,8 @@ private fun ClipboardSettingsSubpage(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onSelectMode(mode) }
-                        .padding(vertical = 6.dp),
+                        .rowPressContainer(onClick = { onSelectMode(mode) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = clipboardMode == mode, onClick = { onSelectMode(mode) })
@@ -969,31 +1009,30 @@ private fun AdvancedSettingsSubpage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SectionCard("保活与权限") {
+            val batteryClick: (() -> Unit)? = if (!batteryOpt) {
+                {
+                    val opened = runCatchingCancellable {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}"),
+                            ),
+                        )
+                    }.isSuccess || runCatchingCancellable {
+                        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }.isSuccess
+                    if (!opened) {
+                        onToast("请复制下方 ADB 命令一键授予电池优化白名单")
+                    }
+                }
+            } else {
+                null
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (!batteryOpt) {
-                            Modifier.clickable {
-                                val opened = runCatchingCancellable {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                            Uri.parse("package:${context.packageName}"),
-                                        ),
-                                    )
-                                }.isSuccess || runCatchingCancellable {
-                                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                                }.isSuccess
-                                if (!opened) {
-                                    onToast("请复制下方 ADB 命令一键授予电池优化白名单")
-                                }
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(vertical = 8.dp),
+                    .rowPressContainer(onClick = batteryClick)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -1092,8 +1131,8 @@ private fun SettingChevronRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
+            .rowPressContainer(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = Ink, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
@@ -1258,7 +1297,13 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun SettingSwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .rowPressContainer(onClick = { onChange(!checked) })
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Ink, fontSize = 13.sp)
             Text(subtitle, color = Muted, fontSize = 11.sp)
@@ -1270,7 +1315,10 @@ private fun SettingSwitchRow(title: String, subtitle: String, checked: Boolean, 
 @Composable
 private fun SettingRow(title: String, value: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 9.dp),
+        Modifier
+            .fillMaxWidth()
+            .rowPressContainer(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -1854,23 +1902,25 @@ private fun AppIcon(pkg: String, label: String, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Selection lives in a SnapshotStateMap. Each row derives its own boolean from it, so a tap only
+ * invalidates that row (and the count badge), never the whole list.
+ */
+@Stable
 private class WhitelistSelectionState(initial: Set<String>) {
-    private val states = HashMap<String, androidx.compose.runtime.MutableState<Boolean>>(initial.size + 64)
-    private val chosenSet = HashSet(initial)
-    var count by mutableIntStateOf(chosenSet.size)
-        private set
+    private val checked = mutableStateMapOf<String, Boolean>().apply {
+        initial.forEach { put(it, true) }
+    }
+    private val countState = derivedStateOf { checked.count { it.value } }
+    val count: Int get() = countState.value
 
-    fun stateFor(pkg: String): androidx.compose.runtime.State<Boolean> =
-        states.getOrPut(pkg) { mutableStateOf(pkg in chosenSet) }
+    fun isChecked(pkg: String): Boolean = checked[pkg] ?: false
 
     fun toggle(pkg: String) {
-        val next = !chosenSet.contains(pkg)
-        if (next) chosenSet.add(pkg) else chosenSet.remove(pkg)
-        states.getOrPut(pkg) { mutableStateOf(next) }.value = next
-        count = chosenSet.size
+        checked[pkg] = !(checked[pkg] ?: false)
     }
 
-    fun snapshot(): Set<String> = chosenSet.toSet()
+    fun snapshot(): Set<String> = checked.filterValues { it }.keys.toSet()
 }
 
 @Composable
@@ -1891,14 +1941,7 @@ private fun WhitelistAppRow(
     app: AppIconCache.WhitelistApp,
     selection: WhitelistSelectionState,
 ) {
-    val checked by selection.stateFor(app.pkg)
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val rowBg by animateColorAsState(
-        targetValue = if (pressed) AirCanvas else Color.Transparent,
-        animationSpec = tween(durationMillis = 80),
-        label = "whitelist-row-bg",
-    )
+    val checked by remember(app.pkg) { derivedStateOf { selection.isChecked(app.pkg) } }
     val circleFill by animateColorAsState(
         targetValue = if (checked) AirBlue else Color.White,
         animationSpec = tween(durationMillis = 120),
@@ -1918,19 +1961,12 @@ private fun WhitelistAppRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .rowPressContainer(onClick = { selection.toggle(app.pkg) })
             .height(58.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(rowBg)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-            ) {
-                selection.toggle(app.pkg)
-            }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Purely visual marker: intentionally no clickable/Checkbox so the whole row owns the tap.
         Box(
             Modifier
                 .size(24.dp)
@@ -2039,18 +2075,28 @@ private fun AppPickerDialog(selected: Set<String>, onDismiss: () -> Unit, onSave
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
+    // Phase 1 -> Phase 2: keep the first frame to header + search + a minimal placeholder while
+    // the bottom sheet slide-in animates. LazyColumn / A-Z index / grouping mount only afterwards.
+    var listReady by remember { mutableStateOf(false) }
     val selection = remember(selected) { WhitelistSelectionState(selected) }
     val preloadedApps by AppIconCache.whitelistApps.collectAsState()
     val listState = rememberLazyListState()
-    val cancelInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val saveInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val cancelInteraction = remember { MutableInteractionSource() }
+    val saveInteraction = remember { MutableInteractionSource() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(Unit) {
-        AppIconCache.warmUpWhitelistApps(context, scope, forceRefresh = preloadedApps != null)
+        // Scanning and icon decoding run in AppIconCache on Dispatchers.IO. Never force a rescan
+        // here: re-publishing the whole list during the sheet animation is what caused the jank.
+        AppIconCache.warmUpWhitelistApps(context, scope)
+    }
+    LaunchedEffect(Unit) {
+        delay(240)
+        listReady = true
     }
 
-    val filtered = remember(query, preloadedApps) {
+    val filtered = remember(query, preloadedApps, listReady) {
+        if (!listReady) return@remember emptyList()
         val apps = preloadedApps ?: return@remember emptyList()
         if (query.isBlank()) apps
         else apps.filter {
@@ -2058,8 +2104,8 @@ private fun AppPickerDialog(selected: Set<String>, onDismiss: () -> Unit, onSave
                 it.pkg.contains(query, ignoreCase = true)
         }
     }
-    val groups = remember(filtered) {
-        if (filtered.isEmpty()) return@remember emptyList()
+    val groups = remember(filtered, listReady) {
+        if (!listReady || filtered.isEmpty()) return@remember emptyList()
         val popular = filtered.filter { it.isPopular }
         val others = filtered.filterNot { it.isPopular }
             .groupBy { it.initial }
@@ -2149,6 +2195,12 @@ private fun AppPickerDialog(selected: Set<String>, onDismiss: () -> Unit, onSave
             Spacer(Modifier.height(10.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    !listReady -> Text(
+                        "正在加载应用列表",
+                        color = Faint,
+                        fontSize = 12.sp,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                     preloadedApps == null -> WhitelistSkeletonList()
                     groups.isEmpty() -> {
                         Text(
@@ -2176,7 +2228,11 @@ private fun AppPickerDialog(selected: Set<String>, onDismiss: () -> Unit, onSave
                                             modifier = Modifier.padding(start = 24.dp, top = 10.dp, bottom = 3.dp),
                                         )
                                     }
-                                    items(groupApps, key = { it.pkg }) { app ->
+                                    items(
+                                        groupApps,
+                                        key = { it.pkg },
+                                        contentType = { "whitelist-row" },
+                                    ) { app ->
                                         WhitelistAppRow(app = app, selection = selection)
                                     }
                                 }

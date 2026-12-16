@@ -8,6 +8,7 @@ import android.icu.text.Transliterator
 import android.os.Build
 import android.util.Base64
 import android.util.LruCache
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -31,6 +32,8 @@ object AppIconCache {
         val dataUrl: String?,
     )
 
+    /** Pure immutable row model: no Drawable / Bitmap references, safe for Compose skipping. */
+    @Immutable
     data class WhitelistApp(
         val pkg: String,
         val label: String,
@@ -38,10 +41,11 @@ object AppIconCache {
         val isPopular: Boolean,
     )
 
-    private const val ICON_PX = 64
+    /** Hard ceiling for every decoded icon; 96x96 px max keeps memory and decode cost bounded. */
+    private const val ICON_PX = 96
     private val cache = ConcurrentHashMap<String, Entry>()
     private val pinyinInitials = ConcurrentHashMap<Char, Char>()
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(6 * 1024) {
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(12 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
     }
@@ -63,12 +67,40 @@ object AppIconCache {
             bitmapCache.get(packageName)?.let { return@withContext it }
             val bytes = runCatching { get(context, packageName).pngBytes }.getOrNull()
                 ?: return@withContext null
-            val decoded = runCatching {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull() ?: return@withContext null
+            val decoded = runCatching { decodeScaled(bytes) }.getOrNull()
+                ?: return@withContext null
             bitmapCache.put(packageName, decoded)
             decoded
         }
+    }
+
+    /** Decode a package icon and force its longest edge to at most [ICON_PX] pixels. */
+    private fun decodeScaled(bytes: ByteArray): ImageBitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        var sample = 1
+        while (srcW / (sample * 2) >= ICON_PX && srcH / (sample * 2) >= ICON_PX) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return null
+        val longest = maxOf(decoded.width, decoded.height)
+        val scaled = if (longest > ICON_PX) {
+            val ratio = ICON_PX.toFloat() / longest
+            val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+            val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+            val out = Bitmap.createScaledBitmap(decoded, w, h, true)
+            if (out !== decoded) decoded.recycle()
+            out
+        } else {
+            decoded
+        }
+        return scaled.asImageBitmap()
     }
 
     fun get(context: Context, packageName: String): Entry {
@@ -105,9 +137,7 @@ object AppIconCache {
                     val entry = get(context, pkg)
                     if (bitmapCache.get(pkg) == null) {
                         entry.pngBytes?.let { bytes ->
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()?.let {
-                                bitmapCache.put(pkg, it)
-                            }
+                            decodeScaled(bytes)?.let { bitmapCache.put(pkg, it) }
                         }
                     }
                 }
