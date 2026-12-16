@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -34,7 +35,11 @@ import java.io.File
  * - Manual: background polling is off; the share sheet is the only ingress.
  */
 object ClipboardBridge {
-    private const val POLL_MS = 1_000L
+    /**
+     * Lightweight fallback poll. It only runs while the screen is on and a
+     * desktop is connected; the OS listener above stays the primary ingress.
+     */
+    private const val POLL_MS = 2_000L
     /** A single copy can fire the OS listener twice back-to-back; coalesce bursts. */
     private const val CALLBACK_DEBOUNCE_MS = 150L
     /** Suppress identical text echoed within this window even if the clipboard changed in between. */
@@ -58,8 +63,20 @@ object ClipboardBridge {
             callbackContext = app
             job = scope.launch(Dispatchers.IO) {
                 while (isActive) {
-                    runCatching { pollOnce(app) }
                     delay(POLL_MS)
+                    // Xiaomi and other ROMs throttle clipboard callbacks while
+                    // backgrounded. Fall back to a cheap poll, but never while
+                    // the screen is off or no computer is attached.
+                    val power = app.getSystemService(PowerManager::class.java)
+                    if (power?.isInteractive != true) continue
+                    if (!isPeerConnected()) continue
+                    try {
+                        pollOnce(app)
+                    } catch (_: SecurityException) {
+                        // Clip access can be revoked while the service lives on.
+                    } catch (_: Throwable) {
+                        // A fallback poll must never kill the service coroutine.
+                    }
                 }
             }
             if (listener == null) {
@@ -130,6 +147,9 @@ object ClipboardBridge {
         ) ?: return false
         process.waitFor() == 0
     }.getOrDefault(false)
+
+    private fun isPeerConnected(): Boolean =
+        CoreHolder.status.value?.peer?.online == true || BluetoothNearby.isConnected()
 
     private fun pollOnce(context: Context) {
         val settings = AppSettings.get(context)
