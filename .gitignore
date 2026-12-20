@@ -41,3 +41,6 @@ airloom_data/
 
 # Local diagnostic reports (not for public release)
 /*诊断报告.md
+
+# Cloudflare Wrangler local cache
+.wrangler/
