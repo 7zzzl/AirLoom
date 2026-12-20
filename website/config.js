@@ -28,7 +28,7 @@ window.AIRLOOM_CONFIG = {
       description: "标准安装向导，自动创建快捷方式，并配置防火墙入站规则。",
       fileName: "AirLoom_0.1.0_x64-setup.exe",
       url: "https://dl.7zzzl.dev/v0.1.0/AirLoom_0.1.0_x64-setup.exe",
-      size: "5.89 MB"
+      size: "5.92 MB"
     },
     {
       id: "windows-portable",
@@ -38,7 +38,7 @@ window.AIRLOOM_CONFIG = {
       description: "免安装，单文件直接运行 AirLoom.exe，适合随身携带。",
       fileName: "AirLoom.exe",
       url: "https://dl.7zzzl.dev/v0.1.0/AirLoom.exe",
-      size: "21.82 MB"
+      size: "21.84 MB"
     },
     {
       id: "android-apk",
