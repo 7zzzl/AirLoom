@@ -169,13 +169,16 @@ object AppIconCache {
                         )
                     }
                     .sortedBy { it.label.lowercase() }
-                _whitelistApps.value = scanned
-
                 val toPreload = buildList {
                     scanned.filter { it.isPopular }.forEach { add(it.pkg) }
                     scanned.take(24).forEach { add(it.pkg) }
                 }
+                // PackageManager calls and icon compression/decode all run on this
+                // IO coroutine. Publish only after the first visible screenful is
+                // ready, so the skeleton hands over to a stable list with icons
+                // already in the LRU cache (later rows still load lazily on IO).
                 preloadPackages(appCtx, toPreload)
+                _whitelistApps.value = scanned
             } finally {
                 scanningWhitelist.set(false)
             }

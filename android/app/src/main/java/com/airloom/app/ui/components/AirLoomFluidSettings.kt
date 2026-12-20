@@ -1,12 +1,22 @@
 package com.airloom.app.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -33,10 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -44,7 +56,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -56,10 +67,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -311,12 +324,15 @@ private class FluidFrameDriver(initialT: Float) {
  * - 关闭 420ms：前 15% 内极速淡出后停止绘制，只保留纯白圆角容器在 GPU 满帧归位。
  */
 @Composable
-fun AirLoomFluidSettingsHost(
+fun <P : Any> AirLoomFluidSettingsHost(
     isOpen: Boolean,
     onClose: () -> Unit,
     anchorBoundsInRoot: Rect = Rect.Zero,
     anchorCoords: LayoutCoordinates? = null,
-    settingsTitle: String = "设置",
+    settingsPage: P,
+    settingsTitle: (P) -> String,
+    settingsPageLevel: (P) -> Int = { 0 },
+    pageScrollable: (P) -> Boolean = { true },
     onBackClick: () -> Unit = onClose,
     backEnabled: Boolean = isOpen,
     surfaceColor: Color = DefaultSurfaceColor,
@@ -335,7 +351,7 @@ fun AirLoomFluidSettingsHost(
         )
     },
     homeContent: @Composable (isSettingsAnimating: Boolean) -> Unit,
-    settingsContent: @Composable ColumnScope.(ScrollState) -> Unit
+    settingsContent: @Composable ColumnScope.(page: P, scrollState: ScrollState) -> Unit,
 ) {
     val density = LocalDensity.current
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -472,7 +488,10 @@ fun AirLoomFluidSettingsHost(
                         }
                 ) {
                     SettingsHyperOSScaffold(
+                        page = settingsPage,
                         title = settingsTitle,
+                        pageLevel = settingsPageLevel,
+                        pageScrollable = pageScrollable,
                         hideBackIcon = isAnimating,
                         onBack = onBackClick,
                         onBackBtnCoords = { backCoords ->
@@ -481,6 +500,7 @@ fun AirLoomFluidSettingsHost(
                                 driver.frozenBackRect = root.localBoundingBoxOf(backCoords, clipBounds = false)
                             }
                         },
+                        surfaceColor = surfaceColor,
                         content = settingsContent
                     )
                 }
@@ -530,88 +550,115 @@ fun AirLoomFluidSettingsHost(
     }
 }
 
+/**
+ * Persistent top bar + per-page scroll layers.
+ *
+ * MAIN owns a hoisted [mainScrollState] so its offset survives a round trip into any sub page.
+ * Sub pages create a fresh [ScrollState] each time they enter composition and therefore always
+ * start at the top. Pages are swapped through a 240 ms directional slide/fade: forward pushes the
+ * new page in from the right while the outgoing page drifts left; back slides the sub page out to
+ * the right and lets MAIN settle back from a light parallax offset.
+ */
 @Composable
-private fun SettingsHyperOSScaffold(
-    title: String,
+internal fun <P : Any> SettingsHyperOSScaffold(
+    page: P,
+    title: (P) -> String,
+    pageLevel: (P) -> Int,
     hideBackIcon: Boolean,
     onBack: () -> Unit,
     onBackBtnCoords: (LayoutCoordinates) -> Unit,
-    content: @Composable ColumnScope.(ScrollState) -> Unit
+    surfaceColor: Color,
+    pageScrollable: (P) -> Boolean = { true },
+    content: @Composable ColumnScope.(P, ScrollState) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
     val density = LocalDensity.current
+    val mainScrollState = rememberScrollState()
+    var activeSubScroll by remember { mutableStateOf<ScrollState?>(null) }
+    var activeSubScrollPage by remember { mutableStateOf<P?>(null) }
 
-    val titleFadeRangePx = remember(density) { with(density) { 56.dp.toPx() } }
-    val pillThresholdPx = remember(density) { with(density) { 20.dp.roundToPx() } }
-    val maskThresholdPx = remember(density) { with(density) { 4.dp.roundToPx() } }
-    val maskHeightPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val currentLevel = pageLevel(page)
+    val activeScroll = if (currentLevel == 0) {
+        mainScrollState
+    } else {
+        // Only trust the sub scroll while it belongs to the page currently being shown;
+        // otherwise the bar could briefly react to the previous sub page's offset.
+        activeSubScroll.takeIf { activeSubScrollPage == page }
+    }
 
-    val showFloatingBackBg by remember(scrollState, pillThresholdPx) {
-        derivedStateOf { scrollState.value > pillThresholdPx }
+    // One continuous 0..1 progress shared by the floating back plate, compact bar title and
+    // top fade. It follows the same 56 dp range as the large title's collapse, and is read
+    // strictly inside graphicsLayer/draw lambdas so scrolling never triggers recomposition.
+    val collapseDistancePx = remember(density) { with(density) { 56.dp.toPx() } }
+    val collapseFraction = remember(activeScroll, collapseDistancePx) {
+        derivedStateOf {
+            val scrollPx = (activeScroll?.value ?: 0).toFloat()
+            (scrollPx / collapseDistancePx).coerceIn(0f, 1f)
+        }
     }
-    val showTopFadeMask by remember(scrollState, maskThresholdPx) {
-        derivedStateOf { scrollState.value > maskThresholdPx }
-    }
-    // Keep State<Float> without delegate `by` so alpha is read strictly in draw/graphicsLayer phases.
-    val pillAlphaState = animateFloatAsState(
-        targetValue = if (showFloatingBackBg) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "settings-back-pill-alpha",
-    )
-    val maskAlphaState = animateFloatAsState(
-        targetValue = if (showTopFadeMask) 1f else 0f,
-        animationSpec = tween(durationMillis = 160),
-        label = "settings-top-mask-alpha",
-    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        Column(
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = pageLevel(targetState) >= pageLevel(initialState)
+                if (forward) {
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> fullWidth / 3 } +
+                        fadeIn(animationSpec = tween(durationMillis = 210, delayMillis = 20))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        ) { fullWidth -> -fullWidth / 18 } +
+                            fadeOut(animationSpec = tween(durationMillis = 170)))
+                } else {
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                    ) { fullWidth -> -fullWidth / 18 } +
+                        fadeIn(animationSpec = tween(durationMillis = 220, delayMillis = 20))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                        ) { fullWidth -> fullWidth / 3 } +
+                            fadeOut(animationSpec = tween(durationMillis = 190)))
+                }
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 56.dp)
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    val maskAlpha = maskAlphaState.value
-                    if (maskAlpha > 0.005f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 1f - maskAlpha),
-                                1f to Color.Black,
-                                startY = 0f,
-                                endY = maskHeightPx
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
+                .padding(top = 56.dp),
+            label = "settings-page-transition",
+        ) { targetPage ->
+            val isMain = pageLevel(targetPage) == 0
+            // `remember` (not rememberSaveable) is intentional: leaving a sub page disposes its
+            // state, so the next visit starts at the top instead of restoring an old offset.
+            val subScrollState = remember(targetPage) { ScrollState(0) }
+            val pageScrollState = if (isMain) mainScrollState else subScrollState
+            LaunchedEffect(targetPage, subScrollState) {
+                if (!isMain && page == targetPage) {
+                    activeSubScroll = subScrollState
+                    activeSubScrollPage = targetPage
                 }
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
-        ) {
-            Text(
-                text = title,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A),
-                modifier = Modifier
-                    .padding(top = 8.dp, bottom = 18.dp, start = 4.dp)
-                    .graphicsLayer {
-                        val s = scrollState.value.toFloat()
-                        val titleProgress = (s / titleFadeRangePx).coerceIn(0f, 1f)
-                        translationY = s * 0.45f
-                        alpha = 1f - titleProgress
-                    }
-            )
-
-            content(scrollState)
-
-            Spacer(modifier = Modifier.height(36.dp))
+            }
+            SettingsPageLayer(
+                title = title(targetPage),
+                scrollState = pageScrollState,
+                scrollable = pageScrollable(targetPage),
+            ) {
+                content(targetPage, pageScrollState)
+            }
         }
 
+        // The bar's own canvas fill fades in with scroll so the collapsed title never collides
+        // with a hard page seam.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .graphicsLayer { alpha = collapseFraction.value }
+                .background(surfaceColor)
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -619,35 +666,201 @@ private fun SettingsHyperOSScaffold(
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            // Pre-elevated white circle layer faded strictly on GPU layer (zero shadow/layout relayout).
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .graphicsLayer { alpha = pillAlphaState.value }
-                    .shadow(
-                        elevation = 4.dp,
-                        shape = CircleShape,
-                        ambientColor = Color(0x180F172A),
-                        spotColor = Color(0x1F0F172A),
-                    )
-                    .background(Color(0xE6FFFFFF), CircleShape)
-                    .border(1.dp, Color(0x140F172A), CircleShape)
-            )
-            AirLoomBouncyIconButton(
+            SettingsBackButton(
                 onClick = onBack,
-                size = 42.dp,
-                backgroundColor = Color.Transparent,
-                borderColor = Color.Transparent,
-                shadowElevation = 0.dp,
+                pillProgress = { collapseFraction.value },
+                hideIcon = hideBackIcon,
+                modifier = Modifier.onGloballyPositioned { onBackBtnCoords(it) },
+            )
+            // Compact bar title fades in as the large 30 sp title collapses.
+            Text(
+                text = title(page),
+                color = Color(0xFF0F172A),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .onGloballyPositioned { onBackBtnCoords(it) }
-            ) {
-                Box(Modifier.graphicsLayer { alpha = if (hideBackIcon) 0f else 1f }) {
-                    AirLoomChevronLeftIcon(tint = Color(0xFF0F172A), modifier = Modifier.size(22.dp))
-                }
+                    .padding(start = 52.dp, end = 8.dp)
+                    .graphicsLayer { alpha = collapseFraction.value },
+            )
+        }
+        // 24 dp feather directly beneath the bar, tied to the same scroll progress. It is a
+        // display-only layer (no pointer input), so swipes and clicks pass straight through.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 56.dp)
+                .height(24.dp)
+                .graphicsLayer { alpha = collapseFraction.value }
+                .background(
+                    Brush.verticalGradient(
+                        0f to surfaceColor,
+                        1f to Color.Transparent,
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun SettingsBackButton(
+    onClick: () -> Unit,
+    pillProgress: () -> Float,
+    hideIcon: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var isPressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 520f),
+        label = "settings_back_press_scale",
+    )
+    val pressedOverlay by animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = tween(durationMillis = 110),
+        label = "settings_back_pressed_overlay",
+    )
+    val density = LocalDensity.current
+    val currentOnClick by rememberUpdatedState(onClick)
+    val cancelSlopPx = remember(density) { with(density) { 12.dp.toPx() } }
+    val buttonSizePx = remember(density) { with(density) { 40.dp.toPx() } }
+
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // The floating plate and the glyph scale as one unit while pressed; the plate fades
+        // with scroll and would otherwise make the icon appear to jump.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = pillProgress().coerceIn(0f, 1f) }
+                .shadow(
+                    elevation = 2.dp,
+                    shape = CircleShape,
+                    ambientColor = Color(0x100F172A),
+                    spotColor = Color(0x180F172A),
+                )
+                .background(Color.White.copy(alpha = 0.92f), CircleShape)
+                .border(0.75.dp, Color(0xFFECEEF2), CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = pressedOverlay }
+                .clip(CircleShape)
+                .background(Color(0x140F172A))
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(CircleShape)
+                .pointerInput(buttonSizePx, cancelSlopPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        isPressed = true
+                        var cancelled = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                if (change.position.x < -cancelSlopPx || change.position.y < -cancelSlopPx ||
+                                    change.position.x > buttonSizePx + cancelSlopPx ||
+                                    change.position.y > buttonSizePx + cancelSlopPx
+                                ) {
+                                    cancelled = true
+                                }
+                            }
+                            if (!cancelled) currentOnClick()
+                        } finally {
+                            isPressed = false
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.graphicsLayer { alpha = if (hideIcon) 0f else 1f }) {
+                AirLoomChevronLeftIcon(tint = Color(0xFF0F172A), modifier = Modifier.size(22.dp))
             }
         }
     }
+}
+
+/** One scrollable settings page: large fading title under the bar. */
+@Composable
+private fun SettingsPageLayer(
+    title: String,
+    scrollState: ScrollState,
+    scrollable: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val density = LocalDensity.current
+    val titleFadeRangePx = remember(density) { with(density) { 56.dp.toPx() } }
+
+    if (scrollable) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp),
+        ) {
+            SettingsPageTitle(title, scrollState, titleFadeRangePx)
+
+            content()
+
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    } else {
+        // 页面内容自带 LazyColumn，外层不再包 verticalScroll，避免嵌套滚动冲突与无限高度约束。
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+        ) {
+            SettingsPageTitle(title, scrollState, titleFadeRangePx)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPageTitle(
+    title: String,
+    scrollState: ScrollState,
+    titleFadeRangePx: Float,
+) {
+    Text(
+        text = title,
+        fontSize = 30.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF0F172A),
+        modifier = Modifier
+            .padding(top = 8.dp, bottom = 18.dp, start = 4.dp)
+            .graphicsLayer {
+                val s = scrollState.value.toFloat()
+                val titleProgress = (s / titleFadeRangePx).coerceIn(0f, 1f)
+                translationY = s * 0.45f
+                alpha = 1f - titleProgress
+            },
+    )
 }
 
 /**

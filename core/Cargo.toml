@@ -15,20 +15,22 @@ default = []
 cli = ["uniffi/cli"]
 
 [dependencies]
-async-compat = { version = "0.2", features = ["multi-thread"] }
 async-trait = "0.1"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
 curve25519-dalek = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+encoding_rs = "0.8"
 hex = "0.4"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 iroh = { version = "1.7.0", features = ["tls-ring"] }
+netdev = "0.48.1"
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 uniffi = { version = "0.33", features = ["tokio"] }
@@ -36,6 +38,13 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
 
 [dev-dependencies]
 tempfile = "3"

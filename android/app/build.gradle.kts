@@ -1,7 +1,32 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Release signing is local-only. `android/keystore.properties` is gitignored;
+// CI may supply the same values through QINGLUO_RELEASE_* environment variables.
+// Debug and beta builds keep their existing debug signing.
+val releaseKeystoreProperties = Properties()
+val releaseKeystorePropertiesFile = rootProject.file("keystore.properties")
+if (releaseKeystorePropertiesFile.exists()) {
+    FileInputStream(releaseKeystorePropertiesFile).use { releaseKeystoreProperties.load(it) }
+}
+fun releaseSigningValue(propertyName: String, environmentName: String): String? =
+    releaseKeystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(environmentName)?.takeIf { it.isNotBlank() }
+val releaseStoreFile = releaseSigningValue("storeFile", "QINGLUO_RELEASE_STORE_FILE")
+val releaseStorePassword = releaseSigningValue("storePassword", "QINGLUO_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("keyAlias", "QINGLUO_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("keyPassword", "QINGLUO_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.airloom.app"
@@ -21,9 +46,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            resValue("string", "app_name", "AirLoom")
+            resValue("string", "app_name", "轻络")
             resValue("string", "share_target_category", "com.airloom.app.SHARE_TARGET")
         }
         release {
@@ -31,8 +67,10 @@ android {
             isShrinkResources = true
             isDebuggable = false
             isJniDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
-            resValue("string", "app_name", "AirLoom")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            resValue("string", "app_name", "轻络")
             resValue("string", "share_target_category", "com.airloom.app.SHARE_TARGET")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -46,7 +84,7 @@ android {
             isJniDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".beta"
-            resValue("string", "app_name", "AirLoom 测试版")
+            resValue("string", "app_name", "轻络 测试版")
             resValue("string", "share_target_category", "com.airloom.app.beta.SHARE_TARGET")
             matchingFallbacks += listOf("release")
             proguardFiles(
@@ -127,6 +165,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
@@ -136,10 +175,7 @@ dependencies {
     // iroh core bridge: generated UniFFI bindings + JNA loader.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-
-    // Shizuku for silent background clipboard access on Android 10+.
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    testImplementation("junit:junit:4.13.2")
 
     // CameraX + ML Kit QR scanning.
     implementation("androidx.camera:camera-core:1.4.1")

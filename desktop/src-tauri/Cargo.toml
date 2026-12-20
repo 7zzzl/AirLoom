@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 airloom-core = { path = "../../core" }
 base64 = "0.22"
+encoding_rs = "0.8"
 hex = "0.4"
 image = { version = "0.25", features = ["jpeg", "png", "webp", "bmp", "gif"] }
 qrcode = { version = "0.14", default-features = false, features = ["image"] }
@@ -18,14 +19,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 socket2 = "0.6"
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
 winreg = "0.56"
+windows-future = "0.3"
 windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
     "Devices_Bluetooth",
     "Devices_Bluetooth_Advertisement",
     "Devices_Bluetooth_Rfcomm",
@@ -38,12 +41,15 @@ windows = { version = "0.62", features = [
     "Networking_Sockets",
     "Security_Credentials",
     "Storage_Streams",
+    "UI_Notifications",
     "Win32_Devices_Bluetooth",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
     "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_Networking_WinSock",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_IO",
@@ -51,6 +57,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Variant",

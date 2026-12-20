@@ -72,6 +72,12 @@ impl ClipboardDeduper {
         self.lock().insert(hash, Instant::now());
     }
 
+    /// Removes a digest after a failed send so an immediate retry is not
+    /// mistaken for an echo of a delivered message.
+    pub fn forget(&self, hash: &[u8; 32]) {
+        self.lock().remove(hash);
+    }
+
     /// Records a digest unless it is already recent.
     ///
     /// Returns `true` if the digest is new — i.e. the payload should be sent.
@@ -156,6 +162,14 @@ impl NotificationDeduper {
         true
     }
 
+    /// Removes one key so a failed delivery can be retried without waiting
+    /// for the short dedup window to expire.
+    pub fn forget(&self, key: &str) {
+        self.prune();
+        let mut guard = self.lock();
+        guard.retain(|(existing, _)| existing != key);
+    }
+
     pub fn len(&self) -> usize {
         self.prune();
         self.lock().len()
@@ -176,6 +190,33 @@ impl NotificationDeduper {
 
 /// Default lifetime of a `msg_id` in [`MessageDeduper`].
 pub const MESSAGE_TTL: Duration = Duration::from_secs(600);
+/// Upper bound on remembered ids per peer-core deduper. Once full, the least
+/// recently *inserted* id is evicted; duplicates never extend its lifetime.
+pub const MESSAGE_DEDUP_MAX_ENTRIES: usize = 8192;
+
+/// Returns true for the wire formats emitted by [`new_msg_id`]: a 128-bit id
+/// as 32 ASCII hex digits, or a canonical 36-character hyphenated UUID.
+pub fn is_valid_message_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    match bytes.len() {
+        32 => bytes.iter().all(u8::is_ascii_hexdigit),
+        36 => bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        }),
+        _ => false,
+    }
+}
+
+struct MessageDeduperState {
+    seen: HashMap<String, Instant>,
+    /// Insertion order, one entry per live key. A duplicate neither inserts
+    /// nor refreshes, so the map and queue remain bounded at capacity.
+    order: VecDeque<(String, Instant)>,
+}
 
 /// Cross-channel dedup of delivered messages, keyed by their `msg_id`.
 ///
@@ -183,9 +224,13 @@ pub const MESSAGE_TTL: Duration = Duration::from_secs(600);
 /// logical clipboard entry or notification (for example when a link flips
 /// between transports). Every outgoing payload gets a random 128-bit id; the
 /// receiver admits an id once and silently drops repeats for [`MESSAGE_TTL`].
+/// Untrusted wire ids must have a valid message-id shape, and the table is
+/// capped at [`MESSAGE_DEDUP_MAX_ENTRIES`] with expiry handled in the same
+/// single mutex acquisition as admission.
 pub struct MessageDeduper {
     ttl: Duration,
-    entries: Mutex<HashMap<String, Instant>>,
+    max_entries: usize,
+    state: Mutex<MessageDeduperState>,
 }
 
 impl Default for MessageDeduper {
@@ -196,9 +241,18 @@ impl Default for MessageDeduper {
 
 impl MessageDeduper {
     pub fn new(ttl: Duration) -> Self {
+        Self::with_max_entries(ttl, MESSAGE_DEDUP_MAX_ENTRIES)
+    }
+
+    /// Creates a deduper with an explicit capacity (at least one entry).
+    pub fn with_max_entries(ttl: Duration, max_entries: usize) -> Self {
         Self {
             ttl,
-            entries: Mutex::new(HashMap::new()),
+            max_entries: max_entries.max(1),
+            state: Mutex::new(MessageDeduperState {
+                seen: HashMap::new(),
+                order: VecDeque::new(),
+            }),
         }
     }
 
@@ -206,27 +260,66 @@ impl MessageDeduper {
         self.ttl
     }
 
-    /// Removes ids older than the TTL.
-    pub fn prune(&self) {
-        let now = Instant::now();
-        let mut guard = self.lock();
-        guard.retain(|_, seen| now.duration_since(*seen) < self.ttl);
+    pub fn max_entries(&self) -> usize {
+        self.max_entries
     }
 
-    /// Records `id`; returns `true` when it was new (not a duplicate).
+    /// Drops expired entries from the front of the insertion-order queue.
+    fn prune_locked(&self, state: &mut MessageDeduperState, now: Instant) {
+        while let Some((_, seen)) = state.order.front() {
+            if now.duration_since(*seen) >= self.ttl {
+                if let Some((id, _)) = state.order.pop_front() {
+                    state.seen.remove(&id);
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Removes ids older than the TTL in O(expired).
+    pub fn prune(&self) {
+        let now = Instant::now();
+        let mut state = self.lock();
+        self.prune_locked(&mut state, now);
+    }
+
+    /// Records a validated wire `id`; returns `true` when it was new (not a
+    /// duplicate). Malformed ids are rejected without being remembered.
     pub fn admit(&self, id: &str) -> bool {
-        self.prune();
-        let mut guard = self.lock();
-        if guard.contains_key(id) {
+        if !is_valid_message_id(id) {
             return false;
         }
-        guard.insert(id.to_string(), Instant::now());
+        self.admit_key(id)
+    }
+
+    /// Bounded admission for internal composite keys (`wfd:...`, `offer:...`)
+    /// that are generated by the core rather than received as a msg_id.
+    pub(crate) fn admit_internal(&self, key: &str) -> bool {
+        self.admit_key(key)
+    }
+
+    fn admit_key(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let mut state = self.lock();
+        self.prune_locked(&mut state, now);
+        if state.seen.contains_key(key) {
+            return false;
+        }
+        while state.seen.len() >= self.max_entries {
+            let Some((oldest, _)) = state.order.pop_front() else {
+                break;
+            };
+            state.seen.remove(&oldest);
+        }
+        state.seen.insert(key.to_string(), now);
+        state.order.push_back((key.to_string(), now));
         true
     }
 
     pub fn len(&self) -> usize {
         self.prune();
-        self.lock().len()
+        self.lock().seen.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -234,11 +327,13 @@ impl MessageDeduper {
     }
 
     pub fn clear(&self) {
-        self.lock().clear();
+        let mut state = self.lock();
+        state.seen.clear();
+        state.order.clear();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, MessageDeduperState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -290,6 +385,16 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_forget_allows_immediate_retry_after_failed_send() {
+        let deduper = ClipboardDeduper::new(Duration::from_secs(60));
+        let hash = clipboard_hash_text("retry-me");
+        assert!(deduper.filter_once(hash));
+        assert!(!deduper.filter_once(hash));
+        deduper.forget(&hash);
+        assert!(deduper.filter_once(hash));
+    }
+
+    #[test]
     fn notifications_dedup_on_package_title_body() {
         let deduper = NotificationDeduper::default();
         let a = NotificationMsg {
@@ -328,27 +433,85 @@ mod tests {
     fn message_deduper_admits_once() {
         let deduper = MessageDeduper::new(Duration::from_secs(60));
         let id = new_msg_id();
+        let other = new_msg_id();
         assert_eq!(id.len(), 32);
         assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
         assert!(deduper.admit(&id));
         assert!(!deduper.admit(&id));
-        assert!(deduper.admit("other"));
+        assert!(deduper.admit(&other));
         assert_eq!(deduper.len(), 2);
+        // Canonical hyphenated UUIDs are accepted too.
+        assert!(deduper.admit("550e8400-e29b-41d4-a716-446655440000"));
+    }
+
+    #[test]
+    fn message_deduper_rejects_malformed_ids_without_remembering_them() {
+        let deduper = MessageDeduper::new(Duration::from_secs(60));
+        for bad in [
+            "",
+            "k",
+            "other",
+            "short",
+            "550e8400-e29b-41d4-a716-44665544000g",
+            "550e8400-e29b-41d4-a716446655440000",
+            &format!("{} ", new_msg_id()),
+            &format!("{}\n", new_msg_id()),
+        ] {
+            assert!(!deduper.admit(bad), "malformed id accepted: {bad:?}");
+        }
+        assert!(deduper.is_empty());
+        assert!(deduper.admit("ABCDEF0123456789ABCDEF0123456789"));
+        assert!(!deduper.admit("ABCDEF0123456789ABCDEF0123456789"));
     }
 
     #[test]
     fn message_deduper_expires() {
         let deduper = MessageDeduper::new(Duration::from_millis(30));
-        assert!(deduper.admit("k"));
+        assert!(deduper.admit("00000000000000000000000000000001"));
         std::thread::sleep(Duration::from_millis(60));
-        assert!(deduper.admit("k"));
+        assert!(deduper.admit("00000000000000000000000000000001"));
+    }
+
+    #[test]
+    fn message_deduper_is_bounded_and_evicts_oldest_inserted() {
+        let deduper = MessageDeduper::with_max_entries(Duration::from_secs(60), 3);
+        let ids = [
+            "00000000000000000000000000000001",
+            "00000000000000000000000000000002",
+            "00000000000000000000000000000003",
+            "00000000000000000000000000000004",
+        ];
+        for id in &ids[..3] {
+            assert!(deduper.admit(id));
+        }
+        // A duplicate must not refresh the oldest entry.
+        assert!(!deduper.admit(ids[0]));
+        assert_eq!(deduper.len(), 3);
+        assert!(deduper.admit(ids[3]));
+        assert_eq!(deduper.len(), 3);
+        assert_eq!(deduper.max_entries(), 3);
+        // Insertion order, not recency: id 1 (not id 2) was evicted.
+        assert!(deduper.admit(ids[0]));
+        assert_eq!(deduper.len(), 3);
+        assert!(!deduper.admit(ids[0]));
+    }
+
+    #[test]
+    fn message_deduper_internal_keys_are_bounded_too() {
+        let deduper = MessageDeduper::with_max_entries(Duration::from_secs(60), 2);
+        assert!(deduper.admit_internal("wfd:123"));
+        assert!(!deduper.admit_internal("wfd:123"));
+        assert!(deduper.admit_internal("offer:abc"));
+        assert!(deduper.admit_internal("wfd:456"));
+        assert_eq!(deduper.len(), 2);
+        assert!(deduper.admit_internal("wfd:123"));
     }
 
     #[test]
     fn message_deduper_clear_and_prune() {
         let deduper = MessageDeduper::default();
         assert!(deduper.is_empty());
-        assert!(deduper.admit("a"));
+        assert!(deduper.admit("0000000000000000000000000000000a"));
         assert_eq!(deduper.len(), 1);
         deduper.clear();
         assert!(deduper.is_empty());

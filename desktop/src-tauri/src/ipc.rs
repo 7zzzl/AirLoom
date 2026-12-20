@@ -12,8 +12,8 @@ use airloom_core::{AirLoomCore, ImageTarget};
 use tauri::{AppHandle, Manager};
 use tokio::io::AsyncBufReadExt;
 
-use crate::feed::{self, FeedItem};
-use crate::state::{self, AppState, toast};
+use crate::feed;
+use crate::state::{AppState, toast};
 
 pub const IPC_PORT: u16 = 47_963;
 
@@ -125,23 +125,12 @@ async fn send_image(app: &AppHandle, path: &str) -> bool {
         .await
     {
         Ok(()) => {
-            let dims = feed::image_dims(&bytes);
-            feed::push(
+            feed::push_clipboard_image(
                 app,
-                FeedItem {
-                    id: feed::new_id(),
-                    ts: feed::now_ms(),
-                    kind: "clipboard".into(),
-                    title: "图片 · 本机".into(),
-                    text: None,
-                    preview: feed::preview_data_url(&bytes),
-                    path: Some(path.to_string()),
-                    source: "local".into(),
-                    width: dims.map(|value| value.0).unwrap_or(0),
-                    height: dims.map(|value| value.1).unwrap_or(0),
-                    raw: Some(bytes),
-                    ..Default::default()
-                },
+                &bytes,
+                "图片 · 本机",
+                "local",
+                Some(path.to_string()),
             );
             toast(app, "success", "图片已发送到手机剪贴板");
             true
@@ -159,31 +148,15 @@ async fn send_file(app: &AppHandle, path: &str) -> bool {
         toast(app, "error", "只能发送普通文件");
         return false;
     }
-    let outbox = state::outbox_dir();
-    let _ = std::fs::create_dir_all(&outbox);
-    let base = source
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file".to_string());
-    let mut name = base.clone();
-    let mut index = 1;
-    while outbox.join(&name).exists() {
-        name = format!("{}_{index}_{base}", feed::now_ms());
-        index += 1;
-        if index > 100 {
-            break;
-        }
-    }
-    if let Err(err) = std::fs::copy(source, outbox.join(&name)) {
-        toast(app, "error", format!("复制到发送区失败：{err}"));
-        return false;
-    }
     let Some(core) = app.state::<AppState>().core() else {
         toast(app, "error", "核心尚未就绪");
         return false;
     };
-    let res = core.push_file("outbox", &name).await;
-    let _ = std::fs::remove_file(outbox.join(&name));
+    let name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let res = core.push_file_from_path(source, &name, "auto").await;
     match res {
         Ok(_) => {
             toast(app, "success", "已发送到手机");

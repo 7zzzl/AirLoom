@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="channel_service">连接服务</string>
-    <string name="channel_sync">同步动态</string>
-    <string name="channel_remote">电脑通知</string>
-    <string name="service_running">AirLoom 正在运行</string>
-    <string name="service_idle">等待电脑连接</string>
-    <string name="action_stop">停止</string>
     <string name="share_copy">复制到电脑</string>
     <string name="share_send">发送到电脑</string>
+    <string name="clipboard_text_label">复制到电脑</string>
+    <string name="clipboard_tile_label">同步剪贴板</string>
+    <string name="clipboard_copied">已复制到电脑</string>
+    <string name="clipboard_queued">已加入待发送队列</string>
+    <string name="clipboard_no_text">剪贴板暂无可用文字</string>
+    <string name="clipboard_read_failed">读取剪贴板失败，请重试</string>
 </resources>

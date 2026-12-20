@@ -12,7 +12,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("airloom-tray")
-        .tooltip("AirLoom")
+        .tooltip("轻络")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -39,9 +39,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    let tray_icon = decode_tray_icon().or_else(|| app.default_window_icon().cloned());
+    if let Some(icon) = tray_icon {
+        builder = builder.icon(icon);
     }
     builder.build(app)?;
     Ok(())
+}
+
+fn decode_tray_icon() -> Option<tauri::image::Image<'static>> {
+    let decoded = image::load_from_memory(include_bytes!("../icons/tray.png")).ok()?;
+    let rgba = decoded.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(tauri::image::Image::new_owned(rgba.into_raw(), width, height))
 }

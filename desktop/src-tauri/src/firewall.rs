@@ -182,6 +182,95 @@ pub fn request_allow() -> Result<bool, String> {
     }
 }
 
+/// Remove every Windows Firewall rule called `AirLoom`, whether it points at
+/// this executable or at an older/legacy copy. Used by the portable cleanup
+/// entry; the NSIS uninstaller deletes the same rule directly with netsh.
+pub fn remove_rules() -> Result<(), String> {
+    if matches!(has_rule_named(), Ok(false)) {
+        return Ok(());
+    }
+    let params = format!(
+        "/C netsh advfirewall firewall delete rule name=\"{RULE_NAME}\" >nul 2>nul"
+    );
+    let verb = wide("runas");
+    let file = wide("cmd.exe");
+    let parameters = wide(&params);
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(parameters.as_ptr()),
+            PCWSTR::null(),
+            SW_HIDE,
+        )
+    };
+    let code = result.0 as isize;
+    if code <= 32 {
+        return Err(format!(
+            "请求管理员权限失败（ShellExecuteW={code}），未删除轻络防火墙规则。"
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if matches!(has_rule_named(), Ok(false)) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                "未能删除轻络防火墙规则，请以管理员身份重试或手动删除。".to_string(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn has_rule_named() -> Result<bool, String> {
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let initialized = init.0 >= 0;
+        let result = has_rule_named_inner();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+unsafe fn has_rule_named_inner() -> Result<bool, String> {
+    let policy: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)
+        .map_err(|err| format!("CoCreateInstance(NetFwPolicy2): {err}"))?;
+    let rules: INetFwRules = policy
+        .Rules()
+        .map_err(|err| format!("NetFwPolicy2.Rules: {err}"))?;
+    let enumerator: IEnumVARIANT = rules
+        ._NewEnum()
+        .map_err(|err| format!("NetFwRules._NewEnum: {err}"))?
+        .cast()
+        .map_err(|err| format!("IEnumVARIANT cast: {err}"))?;
+
+    loop {
+        let mut item = [VARIANT::default()];
+        let mut fetched = 0u32;
+        let _ = enumerator.Next(&mut item, &mut fetched);
+        if fetched == 0 {
+            break;
+        }
+        let Ok(dispatch) = IDispatch::try_from(&item[0]) else {
+            continue;
+        };
+        let Ok(rule) = dispatch.cast::<INetFwRule>() else {
+            continue;
+        };
+        if let Ok(name) = rule.Name() {
+            if name.to_string() == RULE_NAME {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }

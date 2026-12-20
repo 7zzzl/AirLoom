@@ -3,6 +3,7 @@
   "productName": "AirLoom",
   "version": "0.1.0",
   "identifier": "app.airloom.desktop",
+  "mainBinaryName": "AirLoom",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AirLoom",
+        "title": "轻络",
         "width": 640,
         "height": 760,
         "minWidth": 540,
@@ -19,18 +20,34 @@
         "center": true,
         "decorations": false,
         "theme": "Light",
-        "backgroundColor": "#ECEFF4",
+        "backgroundColor": "#F6F7FA",
         "visible": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http://airloomimg.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost http://airloomimg.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/AirLoom/image_cache/*",
+          "$APPDATA/AirLoom/image_cache/**"
+        ]
+      }
     },
     "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "nsis/hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "template": "nsis/installer.nsi"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

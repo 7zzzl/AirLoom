@@ -23,7 +23,7 @@ pub const PROTOCOL_VERSION: u8 = 1;
 pub const ALPN: &[u8] = b"airloom/1";
 
 /// Fixed file chunk size: 256 KiB so cooperative pause takes effect under 100 ms.
-pub const CHUNK_SIZE: usize = 256 * 1024;
+pub const CHUNK_SIZE: usize = 512 * 1024;
 /// Upper bound for a single control frame (clipboard text can be large).
 pub const MAX_CONTROL_FRAME: u32 = 16 * 1024 * 1024;
 /// Upper bound for a single data frame (original clipboard image ceiling).
@@ -73,6 +73,10 @@ pub enum MsgKind {
     WifiDirectSignal = 0x07,
     /// Phone wakes the PC over iroh to dial classic-Bluetooth RFCOMM immediately.
     BtWake = 0x08,
+    /// Ordered replay of the phone's offline clipboard queue.
+    ClipboardBatch = 0x09,
+    /// Receiver confirms which queued message ids were durably committed.
+    ClipboardAck = 0x0a,
 
     // Data stream.
     ClipboardImageMeta = 0x10,
@@ -91,6 +95,14 @@ pub enum MsgKind {
     RootsReply = 0x1d,
     DeleteRequest = 0x1e,
     DeleteReply = 0x1f,
+    RenameRequest = 0x20,
+    RenameReply = 0x21,
+    DeleteEntryRequest = 0x22,
+    DeleteEntryReply = 0x23,
+    TextPreviewRequest = 0x24,
+    TextPreviewReply = 0x25,
+    ImagePreviewRequest = 0x26,
+    ImagePreviewReply = 0x27,
 }
 
 impl MsgKind {
@@ -108,6 +120,8 @@ impl MsgKind {
             0x06 => Some(MsgKind::WifiDirectOffer),
             0x07 => Some(MsgKind::WifiDirectSignal),
             0x08 => Some(MsgKind::BtWake),
+            0x09 => Some(MsgKind::ClipboardBatch),
+            0x0a => Some(MsgKind::ClipboardAck),
             0x10 => Some(MsgKind::ClipboardImageMeta),
             0x11 => Some(MsgKind::DirListRequest),
             0x12 => Some(MsgKind::DirListReply),
@@ -124,6 +138,14 @@ impl MsgKind {
             0x1d => Some(MsgKind::RootsReply),
             0x1e => Some(MsgKind::DeleteRequest),
             0x1f => Some(MsgKind::DeleteReply),
+            0x20 => Some(MsgKind::RenameRequest),
+            0x21 => Some(MsgKind::RenameReply),
+            0x22 => Some(MsgKind::DeleteEntryRequest),
+            0x23 => Some(MsgKind::DeleteEntryReply),
+            0x24 => Some(MsgKind::TextPreviewRequest),
+            0x25 => Some(MsgKind::TextPreviewReply),
+            0x26 => Some(MsgKind::ImagePreviewRequest),
+            0x27 => Some(MsgKind::ImagePreviewReply),
             _ => None,
         }
     }
@@ -137,7 +159,9 @@ impl MsgKind {
             | MsgKind::TransferControl
             | MsgKind::WifiDirectOffer
             | MsgKind::WifiDirectSignal
-            | MsgKind::BtWake => StreamType::Control,
+            | MsgKind::BtWake
+            | MsgKind::ClipboardBatch
+            | MsgKind::ClipboardAck => StreamType::Control,
             _ => StreamType::Data,
         }
     }
@@ -300,6 +324,13 @@ pub struct HandshakeRequest {
     pub direct_addresses: Vec<String>,
     #[serde(default)]
     pub relay_url: Option<String>,
+    /// Phone Bluetooth identity supplied during stage-1 network pairing.
+    #[serde(default)]
+    pub bt_mac: Option<String>,
+    #[serde(default)]
+    pub ble_id: Option<String>,
+    #[serde(default)]
+    pub lan_addrs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -315,6 +346,8 @@ pub struct HandshakeResponse {
     pub direct_addresses: Vec<String>,
     #[serde(default)]
     pub relay_url: Option<String>,
+    #[serde(default)]
+    pub lan_addrs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -337,6 +370,10 @@ pub struct WifiDirectOfferMsg {
     pub bssid: Option<String>,
 }
 
+/// Small wall-clock tolerance when checking a peer-issued WFD offer. Beyond
+/// this, an offer must be rejected as expired regardless of its shape.
+pub const WIFI_DIRECT_OFFER_CLOCK_SKEW_MS: u64 = 5_000;
+
 impl WifiDirectOfferMsg {
     pub fn validate(&self, now_ms: u64) -> Result<()> {
         if !(1..=32).contains(&self.ssid.len()) {
@@ -347,28 +384,36 @@ impl WifiDirectOfferMsg {
                 "Wi-Fi Direct passphrase length is invalid",
             ));
         }
+        if !self
+            .passphrase
+            .bytes()
+            .all(|byte| (0x20..=0x7e).contains(&byte))
+        {
+            return Err(CoreError::protocol(
+                "Wi-Fi Direct passphrase has invalid bytes",
+            ));
+        }
         if self.host_ip.parse::<std::net::IpAddr>().is_err() || self.port == 0 {
             return Err(CoreError::protocol("Wi-Fi Direct endpoint is invalid"));
         }
         if self.token.len() < 32 {
             return Err(CoreError::protocol("Wi-Fi Direct token is too short"));
         }
-        if now_ms >= self.expires_ms {
+        if now_ms
+            >= self
+                .expires_ms
+                .saturating_add(WIFI_DIRECT_OFFER_CLOCK_SKEW_MS)
+        {
             return Err(CoreError::protocol("Wi-Fi Direct offer expired"));
         }
         Ok(())
     }
 
-    /// Converts an inbound offer into transport credentials.
-    ///
-    /// The shape is validated, but expiry is judged against the *issuing*
-    /// clock instead of the local one: the two devices are often on very
-    /// different wall clocks and a 120s TTL must not depend on NTP both sides.
-    pub fn to_offer(&self) -> Result<crate::transport::WifiDirectOffer> {
-        let issued_at = self
-            .expires_ms
-            .saturating_sub(crate::transport::wifidirect::WIFI_DIRECT_OFFER_TTL_MS);
-        self.validate(issued_at)?;
+    /// Converts an inbound offer into transport credentials after checking it
+    /// against local wall time. Only a small bounded clock skew is tolerated;
+    /// the offer's own timestamp can never extend its lifetime.
+    pub fn to_offer(&self, now_ms: u64) -> Result<crate::transport::WifiDirectOffer> {
+        self.validate(now_ms)?;
         Ok(crate::transport::WifiDirectOffer {
             ssid: self.ssid.clone(),
             passphrase: self.passphrase.clone(),
@@ -466,6 +511,32 @@ pub struct ClipboardTextMsg {
     pub text: String,
 }
 
+/// One queued clipboard entry replayed from the phone's offline queue.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipboardBatchItem {
+    #[serde(default)]
+    pub msg_id: String,
+    pub text: String,
+}
+
+fn default_batch_final() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipboardBatchMsg {
+    pub items: Vec<ClipboardBatchItem>,
+    /// True for the last chunk of one replay. The PC writes only the newest
+    /// item of the final chunk to its clipboard while recording all history.
+    #[serde(default = "default_batch_final")]
+    pub final_chunk: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipboardAckMsg {
+    pub msg_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationImage {
     /// `image/jpeg` or `image/png`.
@@ -550,6 +621,9 @@ pub enum ImageTarget {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ClipboardImageMeta {
+    /// Random id used by the receiver to drop retried/cross-path duplicates.
+    #[serde(default)]
+    pub msg_id: String,
     pub target: ImageTarget,
     /// MIME-ish format label: `png`, `jpeg`, `bmp`, `webp`, `gif`.
     pub format: String,
@@ -630,6 +704,74 @@ pub struct DeleteRequestMsg {
     pub rel: String,
 }
 
+/// Asks the peer to rename a file or directory inside a whitelisted root.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RenameRequestMsg {
+    pub root: String,
+    pub rel: String,
+    pub new_name: String,
+}
+
+/// Asks the peer to move a file or directory to the recycle bin (Windows)
+/// inside a whitelisted root.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeleteEntryRequestMsg {
+    pub root: String,
+    pub rel: String,
+}
+
+/// 请求读取远程文本文件的前段内容（默认最多 256 KiB）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TextPreviewRequestMsg {
+    pub root: String,
+    pub rel: String,
+    #[serde(default)]
+    pub max_bytes: u32,
+}
+
+/// 文本片段预览响应。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TextPreviewData {
+    pub text: String,
+    pub truncated: bool,
+    pub total_size: u64,
+}
+
+/// 请求远程图片的轻量预览（长边缩放到 max_edge）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImagePreviewRequestMsg {
+    pub root: String,
+    pub rel: String,
+    #[serde(default)]
+    pub max_edge: u32,
+}
+
+/// 图片轻量预览响应，图片字节以 base64 承载。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImagePreviewData {
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    pub data_base64: String,
+}
+
+impl ImagePreviewData {
+    pub fn new(mime: &str, width: u32, height: u32, bytes: &[u8]) -> Self {
+        Self {
+            mime: mime.to_string(),
+            width,
+            height,
+            data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        }
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.data_base64)
+            .map_err(|e| CoreError::protocol(format!("image preview base64: {e}")))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FileStartMsg {
     pub transfer_id: String,
@@ -637,6 +779,11 @@ pub struct FileStartMsg {
     pub rel: String,
     pub total_size: u64,
     pub chunk_size: u32,
+    /// True when the sender calculates the whole-file SHA-256 while streaming
+    /// chunks and reports it only in [`FileEndMsg`]. Older receivers ignore
+    /// unknown fields and still verify the tail digest against the saved file.
+    #[serde(default)]
+    pub streaming_sha256: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -647,7 +794,7 @@ pub struct FileResumeMsg {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FileEndMsg {
-    /// Hex SHA-256 of the whole file.
+    /// Hex SHA-256 of the whole file, computed incrementally during streaming.
     pub sha256: String,
 }
 
@@ -681,7 +828,7 @@ mod tests {
 
         for raw in [
             0x01u8, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-            0x19, 0x1a,
+            0x19, 0x1a, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
         ] {
             let kind = MsgKind::from_u8(raw).unwrap();
             assert_eq!(kind.as_u8(), raw);
@@ -689,6 +836,11 @@ mod tests {
         assert!(MsgKind::from_u8(0x7f).is_none());
         assert_eq!(MsgKind::ClipboardText.stream_type(), StreamType::Control);
         assert_eq!(MsgKind::FileChunk.stream_type(), StreamType::Data);
+        assert_eq!(MsgKind::TextPreviewRequest.stream_type(), StreamType::Data);
+        assert_eq!(MsgKind::ImagePreviewReply.stream_type(), StreamType::Data);
+
+        let preview = ImagePreviewData::new("image/jpeg", 10, 20, b"abc");
+        assert_eq!(preview.to_bytes().unwrap(), b"abc");
     }
 
     #[tokio::test]
@@ -773,5 +925,41 @@ mod tests {
         let json = serde_json::to_string(&signal).unwrap();
         let back: WfdSignal = serde_json::from_str(&json).unwrap();
         assert_eq!(back.msg_id, "deadbeef");
+    }
+
+    fn sample_wfd_offer(expires_ms: u64) -> WifiDirectOfferMsg {
+        WifiDirectOfferMsg {
+            ssid: "DIRECT-AL-test".into(),
+            passphrase: "abcdefgh".into(),
+            host_ip: "192.168.49.1".into(),
+            port: 8989,
+            token: "a".repeat(32),
+            expires_ms,
+            frequency_mhz: 0,
+            bssid: None,
+        }
+    }
+
+    #[test]
+    fn wfd_offer_is_checked_against_real_now_with_bounded_skew() {
+        let expires = 1_000_000;
+        let offer = sample_wfd_offer(expires);
+        assert!(offer.to_offer(expires - 1).is_ok());
+        assert!(offer
+            .to_offer(expires + WIFI_DIRECT_OFFER_CLOCK_SKEW_MS - 1)
+            .is_ok());
+        assert!(offer
+            .to_offer(expires + WIFI_DIRECT_OFFER_CLOCK_SKEW_MS)
+            .is_err());
+        assert!(offer.to_offer(expires + 600_000).is_err());
+    }
+
+    #[test]
+    fn wfd_offer_rejects_non_printable_passphrase() {
+        let mut offer = sample_wfd_offer(2_000_000);
+        offer.passphrase = "abcde\n654".into();
+        assert!(offer.to_offer(1_000_000).is_err());
+        offer.passphrase = "abcdefgh\u{7f}".into();
+        assert!(offer.to_offer(1_000_000).is_err());
     }
 }

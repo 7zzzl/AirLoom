@@ -8,6 +8,7 @@ pub mod ble;
 pub mod ble_link;
 pub mod bt_link;
 pub mod iroh;
+pub mod lan;
 pub mod router;
 pub mod wfd_link;
 pub mod wifidirect;
@@ -62,6 +63,9 @@ impl fmt::Display for TransportKind {
 pub enum ChannelKind {
     /// Direct path on the same LAN (private/loopback/link-local address).
     Lan,
+    /// Dedicated authenticated TCP link on the same LAN (kept alive alongside
+    /// Bluetooth and used before iroh is ever started).
+    LocalLan,
     /// Direct path over the internet (public address, hole punched).
     RemoteP2p,
     /// Traffic relayed through an iroh relay (no direct path yet).
@@ -78,11 +82,13 @@ impl ChannelKind {
     /// UI label used by both apps.
     pub fn label(self) -> &'static str {
         match self {
-            ChannelKind::Lan => "局域网",
+            ChannelKind::Lan | ChannelKind::LocalLan => "局域网",
             ChannelKind::RemoteP2p => "远程 P2P",
-            ChannelKind::Relay => "中继",
+            ChannelKind::Relay => "远程中继",
             ChannelKind::Bluetooth => "蓝牙",
-            ChannelKind::WifiDirect => "Wi-Fi Direct",
+            // Product-facing name for the on-demand P2P/Wi-Fi Direct link.
+            // The machine code (`ChannelKind::as_str` / FFI channel) stays wifi_direct.
+            ChannelKind::WifiDirect => "近场直连",
             ChannelKind::Standby => "待命",
         }
     }
@@ -124,9 +130,24 @@ pub trait ConnectionHandle: Send + Sync {
     /// False once the connection has been closed.
     fn is_online(&self) -> bool;
 
+    /// True once the connection has been closed or failed. Distinct from
+    /// `!is_online()` for tunnels whose socket is alive while the encrypted
+    /// handshake is still completing.
+    fn is_closed(&self) -> bool {
+        !self.is_online()
+    }
+
     async fn open_bi(&self) -> Result<BiStream>;
 
     async fn accept_bi(&self) -> Result<BiStream>;
+
+    /// Sends a lightweight authenticated heartbeat so the peer's link-idle
+    /// timer stays fresh while a local pre-transfer step (such as hashing a
+    /// large file) produces no application bytes yet. Transports without a
+    /// peer-side idle reclaim (for example iroh) use the no-op default.
+    fn keepalive(&self) -> Result<()> {
+        Ok(())
+    }
 
     /// Resolves once the underlying channel classification changes, or `None`
     /// when the connection closes.
@@ -180,9 +201,10 @@ mod tests {
     fn channel_labels_and_online_state() {
         assert_eq!(ChannelKind::Lan.label(), "局域网");
         assert_eq!(ChannelKind::RemoteP2p.label(), "远程 P2P");
+        assert_eq!(ChannelKind::Relay.label(), "远程中继");
         assert_eq!(ChannelKind::Standby.label(), "待命");
         assert_eq!(ChannelKind::Bluetooth.label(), "蓝牙");
-        assert_eq!(ChannelKind::WifiDirect.label(), "Wi-Fi Direct");
+        assert_eq!(ChannelKind::WifiDirect.label(), "近场直连");
         assert!(!ChannelKind::Standby.is_online());
         assert!(ChannelKind::Relay.is_online());
         assert!(ChannelKind::Bluetooth.is_online());

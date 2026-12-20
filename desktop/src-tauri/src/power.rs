@@ -45,6 +45,8 @@ pub struct PowerStatus {
     pub busy: bool,
     /// Seconds until the transfer stay-awake request expires (None = no countdown).
     pub remaining_secs: Option<u64>,
+    /// Last kernel power-request failure, surfaced to the UI until it recovers.
+    pub error: Option<String>,
 }
 
 struct Inner {
@@ -54,6 +56,7 @@ struct Inner {
     idle_since: Option<Instant>,
     /// Raw power-request handle; kept as isize so the struct stays Send.
     handle: Option<isize>,
+    error: Option<String>,
 }
 
 pub struct PowerManager {
@@ -70,6 +73,7 @@ impl PowerManager {
                 busy: false,
                 idle_since: None,
                 handle: None,
+                error: None,
             }),
         };
         manager.apply(transfer, block, timeout_secs);
@@ -158,6 +162,7 @@ impl PowerManager {
             timeout_secs: inner.timeout.as_secs(),
             busy: inner.busy,
             remaining_secs: remaining,
+            error: inner.error.clone(),
         }
     }
 }
@@ -165,19 +170,23 @@ impl PowerManager {
 impl Inner {
     fn sync_handle(&mut self) {
         match self.mode {
-            PowerMode::Off => self.release(),
+            PowerMode::Off => {
+                self.error = None;
+                self.release();
+            }
             PowerMode::Transfer | PowerMode::Block => self.acquire(),
         }
     }
 
     fn acquire(&mut self) {
         if self.handle.is_some() {
+            self.error = None;
             return;
         }
         let reason = if self.mode == PowerMode::Block {
-            "AirLoom is blocking system sleep"
+            "轻络 is blocking system sleep"
         } else {
-            "AirLoom is transferring files"
+            "轻络 is transferring files"
         };
         let mut wide: Vec<u16> = reason.encode_utf16().chain(std::iter::once(0)).collect();
         let context = REASON_CONTEXT {
@@ -193,15 +202,18 @@ impl Inner {
             let handle = match PowerCreateRequest(&context) {
                 Ok(handle) => handle,
                 Err(err) => {
+                    self.error = Some(format!("PowerCreateRequest failed: {err}"));
                     eprintln!("PowerCreateRequest failed: {err}");
                     return;
                 }
             };
             if let Err(err) = PowerSetRequest(handle, PowerRequestSystemRequired) {
+                self.error = Some(format!("PowerSetRequest failed: {err}"));
                 eprintln!("PowerSetRequest failed: {err}");
                 let _ = CloseHandle(handle);
                 return;
             }
+            self.error = None;
             self.handle = Some(handle.0 as isize);
         }
     }

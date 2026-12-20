@@ -722,74 +722,101 @@ internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod1 : com.sun.jna.
     fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod2 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`texts`: RustBuffer.ByValue,`finalChunk`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod3 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`msgIds`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod4 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`update`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod5 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod6 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`update`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod7 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`connected`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod8 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod9 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`connected`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod10 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`offer`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod11 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod12 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod13 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod14 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`offer`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod15 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`waiting`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerState", "onClipboardText", "onNotification", "onImage", "onTransfer", "onNearbyChunk", "onBluetoothBytes", "onBluetoothState", "onWfdChunk", "onWifiDirectPrepare", "onWifiDirectOffer", "onWfdWaiting")
+internal interface UniffiCallbackInterfaceAirLoomCallbacksMethod16 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerState", "onClipboardText", "onClipboardBatch", "onClipboardAck", "onNotification", "onImage", "onTransfer", "onNearbyChunk", "onBluetoothBytes", "onBluetoothState", "onWfdChunk", "onWifiDirectPrepare", "onWifiDirectStop", "onWifiDirectPeerAbort", "onWifiDirectOffer", "onWfdWaiting", "onWfdHashActivity")
 internal open class UniffiVTableCallbackInterfaceAirLoomCallbacks(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `onPeerState`: UniffiCallbackInterfaceAirLoomCallbacksMethod0? = null,
     @JvmField internal var `onClipboardText`: UniffiCallbackInterfaceAirLoomCallbacksMethod1? = null,
-    @JvmField internal var `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod2? = null,
-    @JvmField internal var `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod3? = null,
-    @JvmField internal var `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod4? = null,
-    @JvmField internal var `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod5? = null,
-    @JvmField internal var `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod6? = null,
-    @JvmField internal var `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod7? = null,
-    @JvmField internal var `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod8? = null,
-    @JvmField internal var `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod9? = null,
-    @JvmField internal var `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod10? = null,
-    @JvmField internal var `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod11? = null,
+    @JvmField internal var `onClipboardBatch`: UniffiCallbackInterfaceAirLoomCallbacksMethod2? = null,
+    @JvmField internal var `onClipboardAck`: UniffiCallbackInterfaceAirLoomCallbacksMethod3? = null,
+    @JvmField internal var `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod4? = null,
+    @JvmField internal var `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod5? = null,
+    @JvmField internal var `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod6? = null,
+    @JvmField internal var `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod7? = null,
+    @JvmField internal var `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod8? = null,
+    @JvmField internal var `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod9? = null,
+    @JvmField internal var `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod10? = null,
+    @JvmField internal var `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod11? = null,
+    @JvmField internal var `onWifiDirectStop`: UniffiCallbackInterfaceAirLoomCallbacksMethod12? = null,
+    @JvmField internal var `onWifiDirectPeerAbort`: UniffiCallbackInterfaceAirLoomCallbacksMethod13? = null,
+    @JvmField internal var `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod14? = null,
+    @JvmField internal var `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod15? = null,
+    @JvmField internal var `onWfdHashActivity`: UniffiCallbackInterfaceAirLoomCallbacksMethod16? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `onPeerState`: UniffiCallbackInterfaceAirLoomCallbacksMethod0? = null,
         `onClipboardText`: UniffiCallbackInterfaceAirLoomCallbacksMethod1? = null,
-        `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod2? = null,
-        `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod3? = null,
-        `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod4? = null,
-        `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod5? = null,
-        `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod6? = null,
-        `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod7? = null,
-        `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod8? = null,
-        `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod9? = null,
-        `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod10? = null,
-        `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod11? = null,
-    ): UniffiVTableCallbackInterfaceAirLoomCallbacks(`uniffiFree`,`uniffiClone`,`onPeerState`,`onClipboardText`,`onNotification`,`onImage`,`onTransfer`,`onNearbyChunk`,`onBluetoothBytes`,`onBluetoothState`,`onWfdChunk`,`onWifiDirectPrepare`,`onWifiDirectOffer`,`onWfdWaiting`,), Structure.ByValue
+        `onClipboardBatch`: UniffiCallbackInterfaceAirLoomCallbacksMethod2? = null,
+        `onClipboardAck`: UniffiCallbackInterfaceAirLoomCallbacksMethod3? = null,
+        `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod4? = null,
+        `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod5? = null,
+        `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod6? = null,
+        `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod7? = null,
+        `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod8? = null,
+        `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod9? = null,
+        `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod10? = null,
+        `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod11? = null,
+        `onWifiDirectStop`: UniffiCallbackInterfaceAirLoomCallbacksMethod12? = null,
+        `onWifiDirectPeerAbort`: UniffiCallbackInterfaceAirLoomCallbacksMethod13? = null,
+        `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod14? = null,
+        `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod15? = null,
+        `onWfdHashActivity`: UniffiCallbackInterfaceAirLoomCallbacksMethod16? = null,
+    ): UniffiVTableCallbackInterfaceAirLoomCallbacks(`uniffiFree`,`uniffiClone`,`onPeerState`,`onClipboardText`,`onClipboardBatch`,`onClipboardAck`,`onNotification`,`onImage`,`onTransfer`,`onNearbyChunk`,`onBluetoothBytes`,`onBluetoothState`,`onWfdChunk`,`onWifiDirectPrepare`,`onWifiDirectStop`,`onWifiDirectPeerAbort`,`onWifiDirectOffer`,`onWfdWaiting`,`onWfdHashActivity`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceAirLoomCallbacks) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onPeerState` = other.`onPeerState`
         `onClipboardText` = other.`onClipboardText`
+        `onClipboardBatch` = other.`onClipboardBatch`
+        `onClipboardAck` = other.`onClipboardAck`
         `onNotification` = other.`onNotification`
         `onImage` = other.`onImage`
         `onTransfer` = other.`onTransfer`
@@ -798,8 +825,11 @@ internal open class UniffiVTableCallbackInterfaceAirLoomCallbacks(
         `onBluetoothState` = other.`onBluetoothState`
         `onWfdChunk` = other.`onWfdChunk`
         `onWifiDirectPrepare` = other.`onWifiDirectPrepare`
+        `onWifiDirectStop` = other.`onWifiDirectStop`
+        `onWifiDirectPeerAbort` = other.`onWifiDirectPeerAbort`
         `onWifiDirectOffer` = other.`onWifiDirectOffer`
         `onWfdWaiting` = other.`onWfdWaiting`
+        `onWfdHashActivity` = other.`onWfdHashActivity`
     }
 
 }
@@ -832,6 +862,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_text(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_batch(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_ack(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_notification(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_image(
@@ -848,11 +882,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_prepare(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_stop(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_peer_abort(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_offer(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_waiting(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_hash_activity(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_allow_mobile_data_transfers(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_begin_temp_iroh(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_bluetooth_limit_bytes(
     ): Int
@@ -866,9 +908,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_bt_feed(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_bt_note_io_failure(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_bt_pair_accept(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_bt_pair_answer(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_bt_pair_confirm(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_bt_pair_request(
     ): Int
@@ -887,6 +933,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_airloom_core_checksum_method_airloomclient_control_transfer(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_create_wifi_direct_offer(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_delete_entry(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_delete_remote(
     ): Int
@@ -940,25 +988,51 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_prepare_high_speed_channel(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_prepare_high_speed_channel_forced(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_publish_wifi_direct_offer(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_push_file(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_push_file_fd(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_push_file_lan_only(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_push_file_over_relay(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_push_file_wifi_direct(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_read_image_preview(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_read_text_preview(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_reconnect(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_record_nearby_activity(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_refresh_lan_reachability(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_refresh_pairing(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_remote_roots(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_rename_entry(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_request_thumbnail(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_reset_near_field_links(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_send_bt_wake(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_batch(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_iroh(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_lan_only(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_wifi_direct(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_text(
     ): Int
@@ -968,6 +1042,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_allow_mobile_data_transfers(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_set_app_foreground(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_ble_connected(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_bluetooth_limit_bytes(
@@ -976,11 +1052,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_device_name(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_set_local_bt_identity(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_pairing_code(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_trusted_bt_mac(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_failed(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_host_mode(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_ready(
     ): Int
@@ -996,6 +1076,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_trusted_peers(
     ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_update_wifi_direct_offer(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_wake_iroh_for_foreground(
+    ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_active(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_attach(
@@ -1003,6 +1087,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_detach(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_receive(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_reset(
+    ): Int
+    external fun uniffi_airloom_core_checksum_method_airloomclient_wfd_rx_backpressured(
     ): Int
     external fun uniffi_airloom_core_checksum_method_airloomclient_wifi_direct_error(
     ): Int
@@ -1044,6 +1132,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_text(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_batch(`ptr`: Long,`texts`: RustBuffer.ByValue,`finalChunk`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_ack(`ptr`: Long,`msgIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_notification(`ptr`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_image(`ptr`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1060,9 +1152,15 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_prepare(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_stop(`ptr`: Long,`reason`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_peer_abort(`ptr`: Long,`reason`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_offer(`ptr`: Long,`offer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wfd_waiting(`ptr`: Long,`waiting`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomcallbacks_on_wfd_hash_activity(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_clone_airloomclient(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1072,6 +1170,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_allow_mobile_data_transfers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_begin_temp_iroh(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_bluetooth_limit_bytes(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_bluetooth_service_uuid(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1084,10 +1184,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_bt_feed(`ptr`: Long,`bytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_accept(`ptr`: Long,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_airloom_core_fn_method_airloomclient_bt_note_io_failure(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_accept(`ptr`: Long,`peer`: RustBuffer.ByValue,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_answer(`ptr`: Long,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_answer(`ptr`: Long,`peer`: RustBuffer.ByValue,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_confirm(`ptr`: Long,`peer`: RustBuffer.ByValue,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_bt_pair_request(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_airloom_core_fn_method_airloomclient_bt_ping(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1106,6 +1210,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_create_wifi_direct_offer(`ptr`: Long,`hostIp`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_airloom_core_fn_method_airloomclient_delete_entry(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_delete_remote(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_device_name(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1158,25 +1264,51 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_airloom_core_fn_method_airloomclient_prepare_high_speed_channel(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_prepare_high_speed_channel_forced(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_publish_wifi_direct_offer(`ptr`: Long,`offer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_push_file(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_push_file_fd(`ptr`: Long,`fd`: Int,`rel`: RustBuffer.ByValue,`totalSize`: Long,`route`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_push_file_lan_only(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_push_file_over_relay(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_push_file_wifi_direct(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_read_image_preview(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,`maxEdge`: Int,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_read_text_preview(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,`maxBytes`: Int,
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_reconnect(`ptr`: Long,
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_record_nearby_activity(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_refresh_lan_reachability(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_refresh_pairing(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_airloom_core_fn_method_airloomclient_remote_roots(`ptr`: Long,
     ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_rename_entry(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_request_thumbnail(`ptr`: Long,`root`: RustBuffer.ByValue,`rel`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_reset_near_field_links(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_send_bt_wake(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_batch(`ptr`: Long,`items`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image(`ptr`: Long,`bytes`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`suggestedName`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_iroh(`ptr`: Long,`bytes`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`suggestedName`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_lan_only(`ptr`: Long,`bytes`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`suggestedName`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_wifi_direct(`ptr`: Long,`bytes`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`suggestedName`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_airloom_core_fn_method_airloomclient_send_clipboard_text(`ptr`: Long,`text`: RustBuffer.ByValue,
     ): Long
@@ -1186,6 +1318,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_allow_mobile_data_transfers(`ptr`: Long,`allow`: Byte,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_set_app_foreground(`ptr`: Long,`foreground`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_ble_connected(`ptr`: Long,`connected`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_bluetooth_limit_bytes(`ptr`: Long,`bytes`: Long,uniffi_out_err: Pointer, 
@@ -1194,11 +1328,15 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_device_name(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_set_local_bt_identity(`ptr`: Long,`btMac`: RustBuffer.ByValue,`bleId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_pairing_code(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_trusted_bt_mac(`ptr`: Long,`nodeId`: RustBuffer.ByValue,`mac`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_set_wifi_direct_failed(`ptr`: Long,`reason`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_set_wifi_direct_host_mode(`ptr`: Long,`host`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_set_wifi_direct_ready(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
@@ -1214,14 +1352,22 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_airloom_core_fn_method_airloomclient_trusted_peers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_airloom_core_fn_method_airloomclient_update_wifi_direct_offer(`ptr`: Long,`offer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_airloom_core_fn_method_airloomclient_wake_iroh_for_foreground(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_airloom_core_fn_method_airloomclient_wfd_active(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_wfd_attach(`ptr`: Long,`token`: RustBuffer.ByValue,`host`: Byte,uniffi_out_err: Pointer, 
-    ): Unit
-    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_detach(`ptr`: Long,uniffi_out_err: Pointer, 
-    ): Unit
-    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_receive(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
-    ): Unit
+    ): Long
+    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_detach(`ptr`: Long,`generation`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_receive(`ptr`: Long,`generation`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_reset(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_airloom_core_fn_method_airloomclient_wfd_rx_backpressured(`ptr`: Long,`generation`: Long,`watermarkBytes`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_airloom_core_fn_method_airloomclient_wifi_direct_error(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_airloom_core_fn_method_airloomclient_wifi_direct_offer(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1353,37 +1499,55 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_text() and 0xFFFF) != 8411) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_notification() and 0xFFFF) != 53540) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_batch() and 0xFFFF) != 42579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_image() and 0xFFFF) != 37170) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_clipboard_ack() and 0xFFFF) != 47427) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_transfer() and 0xFFFF) != 47626) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_notification() and 0xFFFF) != 54543) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_nearby_chunk() and 0xFFFF) != 7866) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_image() and 0xFFFF) != 23924) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_bluetooth_bytes() and 0xFFFF) != 54866) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_transfer() and 0xFFFF) != 59558) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_bluetooth_state() and 0xFFFF) != 16312) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_nearby_chunk() and 0xFFFF) != 46886) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_chunk() and 0xFFFF) != 30501) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_bluetooth_bytes() and 0xFFFF) != 16397) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_prepare() and 0xFFFF) != 54536) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_bluetooth_state() and 0xFFFF) != 17490) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_offer() and 0xFFFF) != 34132) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_chunk() and 0xFFFF) != 55649) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_waiting() and 0xFFFF) != 51675) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_prepare() and 0xFFFF) != 44278) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_stop() and 0xFFFF) != 50422) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_peer_abort() and 0xFFFF) != 14971) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wifi_direct_offer() and 0xFFFF) != 43350) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_waiting() and 0xFFFF) != 19494) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomcallbacks_on_wfd_hash_activity() and 0xFFFF) != 12536) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_allow_mobile_data_transfers() and 0xFFFF) != 18829) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_begin_temp_iroh() and 0xFFFF) != 43530) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bluetooth_limit_bytes() and 0xFFFF) != 62302) {
@@ -1404,13 +1568,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_feed() and 0xFFFF) != 27123) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_accept() and 0xFFFF) != 5759) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_note_io_failure() and 0xFFFF) != 10991) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_answer() and 0xFFFF) != 32067) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_accept() and 0xFFFF) != 58780) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_request() and 0xFFFF) != 57896) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_answer() and 0xFFFF) != 339) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_confirm() and 0xFFFF) != 55110) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_pair_request() and 0xFFFF) != 1691) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_bt_ping() and 0xFFFF) != 32764) {
@@ -1435,6 +1605,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_create_wifi_direct_offer() and 0xFFFF) != 59980) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_delete_entry() and 0xFFFF) != 33240) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_delete_remote() and 0xFFFF) != 22544) {
@@ -1503,10 +1676,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_code_active() and 0xFFFF) != 62854) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_marker_matches() and 0xFFFF) != 9818) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_marker_matches() and 0xFFFF) != 64991) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_marker_now() and 0xFFFF) != 23254) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_marker_now() and 0xFFFF) != 13996) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_pairing_scan() and 0xFFFF) != 30322) {
@@ -1515,13 +1688,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_prepare_high_speed_channel() and 0xFFFF) != 19541) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_prepare_high_speed_channel_forced() and 0xFFFF) != 34890) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_publish_wifi_direct_offer() and 0xFFFF) != 43628) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_push_file() and 0xFFFF) != 10912) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_push_file_fd() and 0xFFFF) != 2042) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_push_file_lan_only() and 0xFFFF) != 37196) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_push_file_over_relay() and 0xFFFF) != 2491) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_push_file_wifi_direct() and 0xFFFF) != 29434) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_read_image_preview() and 0xFFFF) != 65535) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_read_text_preview() and 0xFFFF) != 32851) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_reconnect() and 0xFFFF) != 29143) {
@@ -1530,19 +1721,40 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_record_nearby_activity() and 0xFFFF) != 33161) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_refresh_lan_reachability() and 0xFFFF) != 62084) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_refresh_pairing() and 0xFFFF) != 62382) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_remote_roots() and 0xFFFF) != 46676) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_rename_entry() and 0xFFFF) != 2421) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_request_thumbnail() and 0xFFFF) != 27199) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_reset_near_field_links() and 0xFFFF) != 27028) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_bt_wake() and 0xFFFF) != 26536) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_batch() and 0xFFFF) != 1974) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image() and 0xFFFF) != 9549) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_iroh() and 0xFFFF) != 63778) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_lan_only() and 0xFFFF) != 57220) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_image_wifi_direct() and 0xFFFF) != 60447) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_send_clipboard_text() and 0xFFFF) != 9858) {
@@ -1557,6 +1769,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_allow_mobile_data_transfers() and 0xFFFF) != 23560) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_app_foreground() and 0xFFFF) != 31184) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_ble_connected() and 0xFFFF) != 13405) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1569,6 +1784,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_device_name() and 0xFFFF) != 24181) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_local_bt_identity() and 0xFFFF) != 46826) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_pairing_code() and 0xFFFF) != 62385) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1576,6 +1794,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_failed() and 0xFFFF) != 58575) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_host_mode() and 0xFFFF) != 30465) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_set_wifi_direct_ready() and 0xFFFF) != 55663) {
@@ -1599,16 +1820,28 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_trusted_peers() and 0xFFFF) != 44500) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_update_wifi_direct_offer() and 0xFFFF) != 13481) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wake_iroh_for_foreground() and 0xFFFF) != 49067) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_active() and 0xFFFF) != 28791) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_attach() and 0xFFFF) != 22368) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_attach() and 0xFFFF) != 1176) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_detach() and 0xFFFF) != 63694) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_detach() and 0xFFFF) != 648) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_receive() and 0xFFFF) != 56536) {
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_receive() and 0xFFFF) != 259) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_reset() and 0xFFFF) != 2389) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wfd_rx_backpressured() and 0xFFFF) != 42357) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_airloom_core_checksum_method_airloomclient_wifi_direct_error() and 0xFFFF) != 17599) {
@@ -1908,6 +2141,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -2133,6 +2389,17 @@ public interface AirLoomCallbacks {
     
     fun `onClipboardText`(`text`: kotlin.String)
     
+    /**
+     * A replayed batch chunk from the peer. `final_chunk` marks the end of one
+     * ordered replay so the host can keep only the newest item in its clipboard.
+     */
+    fun `onClipboardBatch`(`texts`: List<kotlin.String>, `finalChunk`: kotlin.Boolean)
+    
+    /**
+     * Message ids confirmed by the peer; the phone removes them from its queue.
+     */
+    fun `onClipboardAck`(`msgIds`: List<kotlin.String>)
+    
     fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong)
     
     fun `onImage`(`target`: FfiImageTarget, `format`: kotlin.String, `bytes`: kotlin.ByteArray, `savedPath`: kotlin.String?)
@@ -2168,6 +2435,16 @@ public interface AirLoomCallbacks {
     fun `onWifiDirectPrepare`()
     
     /**
+     * Stop the local Wi-Fi Direct group/socket and restore the normal network.
+     */
+    fun `onWifiDirectStop`(`reason`: kotlin.String)
+    
+    /**
+     * The peer aborted Wi-Fi Direct; tear down any local attempt.
+     */
+    fun `onWifiDirectPeerAbort`(`reason`: kotlin.String)
+    
+    /**
      * Wi-Fi Direct credentials arrived over BLE.
      */
     fun `onWifiDirectOffer`(`offer`: FfiWifiDirectOffer)
@@ -2176,6 +2453,13 @@ public interface AirLoomCallbacks {
      * True while a large transfer is waiting for Wi-Fi Direct setup.
      */
     fun `onWfdWaiting`(`waiting`: kotlin.Boolean)
+    
+    /**
+     * The sender's streaming file hash made real progress. The host renews
+     * its nearby-link idle lease synchronously; hash completion/cancellation
+     * stops the heartbeat without any further call.
+     */
+    fun `onWfdHashActivity`()
     
     companion object
 }
@@ -2316,6 +2600,40 @@ open class AirLoomCallbacksImpl: Disposable, AutoCloseable, AirLoomCallbacks
     
     
 
+    
+    /**
+     * A replayed batch chunk from the peer. `final_chunk` marks the end of one
+     * ordered replay so the host can keep only the newest item in its clipboard.
+     */override fun `onClipboardBatch`(`texts`: List<kotlin.String>, `finalChunk`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_batch(
+        it,
+        
+        FfiConverterSequenceString.lower(`texts`),
+        FfiConverterBoolean.lower(`finalChunk`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Message ids confirmed by the peer; the phone removes them from its queue.
+     */override fun `onClipboardAck`(`msgIds`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomcallbacks_on_clipboard_ack(
+        it,
+        
+        FfiConverterSequenceString.lower(`msgIds`),_status)
+}
+    }
+    
+    
+
     override fun `onNotification`(`package`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `body`: kotlin.String, `iconPng`: kotlin.ByteArray?, `images`: List<FfiNotificationImage>, `postedMs`: kotlin.ULong)
         = 
     callWithHandle {
@@ -2448,6 +2766,38 @@ open class AirLoomCallbacksImpl: Disposable, AutoCloseable, AirLoomCallbacks
 
     
     /**
+     * Stop the local Wi-Fi Direct group/socket and restore the normal network.
+     */override fun `onWifiDirectStop`(`reason`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_stop(
+        it,
+        
+        FfiConverterString.lower(`reason`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The peer aborted Wi-Fi Direct; tear down any local attempt.
+     */override fun `onWifiDirectPeerAbort`(`reason`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomcallbacks_on_wifi_direct_peer_abort(
+        it,
+        
+        FfiConverterString.lower(`reason`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Wi-Fi Direct credentials arrived over BLE.
      */override fun `onWifiDirectOffer`(`offer`: FfiWifiDirectOffer)
         = 
@@ -2473,6 +2823,23 @@ open class AirLoomCallbacksImpl: Disposable, AutoCloseable, AirLoomCallbacks
         it,
         
         FfiConverterBoolean.lower(`waiting`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The sender's streaming file hash made real progress. The host renews
+     * its nearby-link idle lease synchronously; hash completion/cancellation
+     * stops the heartbeat without any further call.
+     */override fun `onWfdHashActivity`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomcallbacks_on_wfd_hash_activity(
+        it,
+        _status)
 }
     }
     
@@ -2520,7 +2887,32 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod2 {
+    internal object `onClipboardBatch`: UniffiCallbackInterfaceAirLoomCallbacksMethod2 {
+        override fun callback(`uniffiHandle`: Long,`texts`: RustBuffer.ByValue,`finalChunk`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onClipboardBatch`(
+                    FfiConverterSequenceString.lift(`texts`),
+                    FfiConverterBoolean.lift(`finalChunk`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onClipboardAck`: UniffiCallbackInterfaceAirLoomCallbacksMethod3 {
+        override fun callback(`uniffiHandle`: Long,`msgIds`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onClipboardAck`(
+                    FfiConverterSequenceString.lift(`msgIds`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onNotification`: UniffiCallbackInterfaceAirLoomCallbacksMethod4 {
         override fun callback(`uniffiHandle`: Long,`package`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`iconPng`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,`postedMs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2538,7 +2930,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod3 {
+    internal object `onImage`: UniffiCallbackInterfaceAirLoomCallbacksMethod5 {
         override fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`bytes`: RustBuffer.ByValue,`savedPath`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2553,7 +2945,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod4 {
+    internal object `onTransfer`: UniffiCallbackInterfaceAirLoomCallbacksMethod6 {
         override fun callback(`uniffiHandle`: Long,`update`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2565,7 +2957,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod5 {
+    internal object `onNearbyChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod7 {
         override fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2577,7 +2969,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod6 {
+    internal object `onBluetoothBytes`: UniffiCallbackInterfaceAirLoomCallbacksMethod8 {
         override fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2589,7 +2981,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod7 {
+    internal object `onBluetoothState`: UniffiCallbackInterfaceAirLoomCallbacksMethod9 {
         override fun callback(`uniffiHandle`: Long,`connected`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2601,7 +2993,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod8 {
+    internal object `onWfdChunk`: UniffiCallbackInterfaceAirLoomCallbacksMethod10 {
         override fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2613,7 +3005,7 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod9 {
+    internal object `onWifiDirectPrepare`: UniffiCallbackInterfaceAirLoomCallbacksMethod11 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2624,7 +3016,31 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod10 {
+    internal object `onWifiDirectStop`: UniffiCallbackInterfaceAirLoomCallbacksMethod12 {
+        override fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onWifiDirectStop`(
+                    FfiConverterString.lift(`reason`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onWifiDirectPeerAbort`: UniffiCallbackInterfaceAirLoomCallbacksMethod13 {
+        override fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onWifiDirectPeerAbort`(
+                    FfiConverterString.lift(`reason`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onWifiDirectOffer`: UniffiCallbackInterfaceAirLoomCallbacksMethod14 {
         override fun callback(`uniffiHandle`: Long,`offer`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2636,12 +3052,23 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod11 {
+    internal object `onWfdWaiting`: UniffiCallbackInterfaceAirLoomCallbacksMethod15 {
         override fun callback(`uniffiHandle`: Long,`waiting`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`onWfdWaiting`(
                     FfiConverterBoolean.lift(`waiting`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onWfdHashActivity`: UniffiCallbackInterfaceAirLoomCallbacksMethod16 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAirLoomCallbacks.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onWfdHashActivity`(
                 )
             }
             val writeReturn = { _: Unit -> Unit }
@@ -2666,6 +3093,8 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
         uniffiClone,
         `onPeerState`,
         `onClipboardText`,
+        `onClipboardBatch`,
+        `onClipboardAck`,
         `onNotification`,
         `onImage`,
         `onTransfer`,
@@ -2674,8 +3103,11 @@ internal object uniffiCallbackInterfaceAirLoomCallbacks {
         `onBluetoothState`,
         `onWfdChunk`,
         `onWifiDirectPrepare`,
+        `onWifiDirectStop`,
+        `onWifiDirectPeerAbort`,
         `onWifiDirectOffer`,
         `onWfdWaiting`,
+        `onWfdHashActivity`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -2826,6 +3258,12 @@ public interface AirLoomClientInterface {
     
     fun `allowMobileDataTransfers`(): kotlin.Boolean
     
+    /**
+     * Android selection menu / Quick Settings tile: open a temporary Iroh
+     * window for at most 60 seconds when both LAN and Bluetooth are down.
+     */
+    fun `beginTempIroh`()
+    
     fun `bluetoothLimitBytes`(): kotlin.ULong
     
     /**
@@ -2851,18 +3289,33 @@ public interface AirLoomClientInterface {
     fun `btFeed`(`bytes`: kotlin.ByteArray)
     
     /**
-     * PC side: accept the phone's `bt_pair_ok` reply; returns the phone node id.
+     * 宿主 Bluetooth socket 写入失败时通知核心，核心将立即剔除半开链路并降级。
      */
-    fun `btPairAccept`(`payload`: kotlin.ByteArray): kotlin.String
+    fun `btNoteIoFailure`()
     
     /**
-     * Phone side: answer a `bt_pair` frame (`Ok(None)` for other frames).
+     * PC side: verify the phone's Proof against the outstanding challenge.
+     * Returns the authenticated phone node id and the Confirm frame that must
+     * be written back before the encrypted BtLink attach.
      */
-    fun `btPairAnswer`(`payload`: kotlin.ByteArray): kotlin.ByteArray?
+    fun `btPairAccept`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): FfiBtPairAccept
     
     /**
-     * PC side: build the `bt_pair` bootstrap request written to the bonded
-     * RFCOMM socket.
+     * Phone side: answer a `bt_pair` Request with a code-keyed Proof
+     * (`Ok(None)` for other frames). This neither trusts the PC nor consumes
+     * the locally stored code. `peer` is the caller's Bluetooth address.
+     */
+    fun `btPairAnswer`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): kotlin.ByteArray?
+    
+    /**
+     * Phone side: verify the PC's host-proof Confirm through the same failure
+     * limiter. Only `Ok(true)` means the PC was authenticated and trusted.
+     */
+    fun `btPairConfirm`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): kotlin.Boolean
+    
+    /**
+     * PC side: build the challenge-only `bt_pair` Request written to the
+     * bonded RFCOMM socket. The six-digit code is never included.
      */
     fun `btPairRequest`(): kotlin.ByteArray
     
@@ -2893,6 +3346,11 @@ public interface AirLoomClientInterface {
      * Host side: create the ephemeral offer the BLE link delivers to Android.
      */
     fun `createWifiDirectOffer`(`hostIp`: kotlin.String, `port`: kotlin.UShort): FfiWifiDirectOffer
+    
+    /**
+     * Moves one entry inside a peer's whitelisted root to its recycle bin.
+     */
+    suspend fun `deleteEntry`(`root`: kotlin.String, `rel`: kotlin.String)
     
     /**
      * Deletes a remote file inside one of the peer's whitelisted roots.
@@ -2977,12 +3435,13 @@ public interface AirLoomClientInterface {
     fun `pairingCodeActive`(): kotlin.Boolean
     
     /**
-     * PC side: true when `token` matches the pending code's BLE marker.
+     * PC side: true when `token` is a well-formed random discovery marker and
+     * a pairing round is live. This is a doorbell, never a code proof.
      */
     fun `pairingMarkerMatches`(`token`: kotlin.ByteArray): kotlin.Boolean
     
     /**
-     * Phone side: current 30 s BLE pairing marker for the stored code.
+     * Phone side: current random BLE discovery marker for the live round.
      */
     fun `pairingMarkerNow`(): kotlin.ByteArray?
     
@@ -2998,6 +3457,12 @@ public interface AirLoomClientInterface {
     fun `prepareHighSpeedChannel`(): kotlin.Boolean
     
     /**
+     * User explicitly chose zero-traffic direct transfer. Keep Wi-Fi Direct
+     * pinned even if an automatic LAN path becomes available.
+     */
+    fun `prepareHighSpeedChannelForced`(): kotlin.Boolean
+    
+    /**
      * Publishes Wi-Fi Direct credentials: GATT when connected, iroh otherwise.
      */
     fun `publishWifiDirectOffer`(`offer`: FfiWifiDirectOffer): kotlin.Boolean
@@ -3010,14 +3475,51 @@ public interface AirLoomClientInterface {
     suspend fun `pushFile`(`root`: kotlin.String, `rel`: kotlin.String): kotlin.String
     
     /**
+     * Streams an already-open file descriptor directly to the peer without a
+     * staging copy. `route` is `auto`, `lan`, `wifi_direct` (alias `force_wfd`)
+     * or `iroh` (alias `force_remote`); explicit routes bypass the zero-traffic
+     * pre-check so the UI choice is authoritative. The core takes ownership of
+     * `fd` and closes it when the transfer ends.
+     */
+    suspend fun `pushFileFd`(`fd`: kotlin.Int, `rel`: kotlin.String, `totalSize`: kotlin.ULong, `route`: kotlin.String): kotlin.String
+    
+    /**
+     * Explicit local-LAN share route. Never falls back to Bluetooth,
+     * Wi-Fi Direct or iroh.
+     */
+    suspend fun `pushFileLanOnly`(`root`: kotlin.String, `rel`: kotlin.String): kotlin.String
+    
+    /**
      * Explicit "send over relay instead" path after the zero-traffic valve
      * refused a large file. Always uses iroh, metered or not.
      */
     suspend fun `pushFileOverRelay`(`root`: kotlin.String, `rel`: kotlin.String): kotlin.String
     
+    /**
+     * Explicit "Wi-Fi Direct 近场直连" share route. Waits for the direct
+     * tunnel and never falls back to iroh or Bluetooth.
+     */
+    suspend fun `pushFileWifiDirect`(`root`: kotlin.String, `rel`: kotlin.String): kotlin.String
+    
+    /**
+     * 读取远程图片轻量预览（默认长边约 1600px）。
+     */
+    suspend fun `readImagePreview`(`root`: kotlin.String, `rel`: kotlin.String, `maxEdge`: kotlin.UInt): FfiImagePreview
+    
+    /**
+     * 读取远程文本文件前段内容（最多 256 KiB，UTF-8/GBK 兼容）。
+     */
+    suspend fun `readTextPreview`(`root`: kotlin.String, `rel`: kotlin.String, `maxBytes`: kotlin.UInt): FfiTextPreview
+    
     suspend fun `reconnect`(): kotlin.Boolean
     
     fun `recordNearbyActivity`()
+    
+    /**
+     * 热点开关或移动热点状态变化：刷新 LAN 地址、通过蓝牙/信令通告对端并
+     * 立即尝试 LAN 建连（不重置 Wi-Fi Direct）。
+     */
+    fun `refreshLanReachability`()
     
     /**
      * Rotates the one-time code and returns a fresh QR payload.
@@ -3029,7 +3531,19 @@ public interface AirLoomClientInterface {
      */
     suspend fun `remoteRoots`(): List<FfiRemoteRoot>
     
+    /**
+     * Renames one entry inside a peer's whitelisted root.
+     */
+    suspend fun `renameEntry`(`root`: kotlin.String, `rel`: kotlin.String, `newName`: kotlin.String): FfiEntry
+    
     suspend fun `requestThumbnail`(`root`: kotlin.String, `rel`: kotlin.String): kotlin.ByteArray
+    
+    /**
+     * Drops stale LAN and Wi-Fi Direct links after a network loss/switch.
+     * Platform network callbacks call this before deciding whether the peer is
+     * still reachable over a near-field channel.
+     */
+    fun `resetNearFieldLinks`()
     
     /**
      * Nudges the paired desktop over an active `iroh` link to dial Bluetooth.
@@ -3037,9 +3551,29 @@ public interface AirLoomClientInterface {
     fun `sendBtWake`(): kotlin.Boolean
     
     /**
+     * Replays the offline queue in order. Returns confirmed msg_ids.
+     */
+    suspend fun `sendClipboardBatch`(`items`: List<FfiClipboardItem>): List<kotlin.String>
+    
+    /**
      * Sends an original-resolution clipboard image (or a file to save).
      */
     suspend fun `sendClipboardImage`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?)
+    
+    /**
+     * Explicit Iroh share route for a clipboard image.
+     */
+    suspend fun `sendClipboardImageIroh`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?)
+    
+    /**
+     * Background clipboard image capture: LAN only, never iroh/Bluetooth/WFD.
+     */
+    suspend fun `sendClipboardImageLanOnly`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?)
+    
+    /**
+     * Explicit Wi-Fi Direct share route for a clipboard image.
+     */
+    suspend fun `sendClipboardImageWifiDirect`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?)
     
     /**
      * Sends clipboard text; returns false when suppressed as an echo.
@@ -3060,6 +3594,13 @@ public interface AirLoomClientInterface {
      */
     fun `setAllowMobileDataTransfers`(`allow`: kotlin.Boolean)
     
+    /**
+     * Android app lifecycle: background enables the hard 5-minute iroh
+     * deadline; foreground clears deep sleep and starts iroh + near-field in
+     * parallel. Desktop never calls this.
+     */
+    fun `setAppForeground`(`foreground`: kotlin.Boolean)
+    
     fun `setBleConnected`(`connected`: kotlin.Boolean)
     
     /**
@@ -3078,6 +3619,12 @@ public interface AirLoomClientInterface {
     fun `setDeviceName`(`name`: kotlin.String)
     
     /**
+     * Phone side: reports the local Bluetooth identity that is sent to the PC
+     * during stage-1 network pairing. Empty values are ignored.
+     */
+    fun `setLocalBtIdentity`(`btMac`: kotlin.String?, `bleId`: kotlin.String?)
+    
+    /**
      * Phone side: stores the scanned/typed 6-digit pairing code.
      */
     fun `setPairingCode`(`code`: kotlin.String)
@@ -3088,6 +3635,13 @@ public interface AirLoomClientInterface {
     fun `setTrustedBtMac`(`nodeId`: kotlin.String, `mac`: kotlin.String): kotlin.Boolean
     
     fun `setWifiDirectFailed`(`reason`: kotlin.String)
+    
+    /**
+     * Android hosts the Wi-Fi Direct group so it can request the 5 GHz band;
+     * Windows remains the client and joins the phone's group. Set before any
+     * prepare/publish call.
+     */
+    fun `setWifiDirectHostMode`(`host`: kotlin.Boolean)
     
     fun `setWifiDirectReady`()
     
@@ -3112,19 +3666,58 @@ public interface AirLoomClientInterface {
     
     fun `trustedPeers`(): List<FfiTrustedPeer>
     
+    /**
+     * Updates the stored credentials after the platform created its group and
+     * resolved the real endpoint (Android group owner address, Windows port).
+     */
+    fun `updateWifiDirectOffer`(`offer`: FfiWifiDirectOffer)
+    
+    /**
+     * Android explicit foreground action (screen on, service launch, or UI
+     * entry): clear deep sleep and give the normal five-minute Iroh window.
+     */
+    fun `wakeIrohForForeground`()
+    
     fun `wfdActive`(): kotlin.Boolean
     
     /**
-     * Attach the authenticated WFD TCP tunnel. `host` is true on Windows.
+     * Attach the authenticated WFD TCP tunnel. `host` is true on the device
+     * that created the group (Android in the current role split). Returns the
+     * monotonically increasing generation that tags this exact connection.
+     * Rejected late attaches return an `FfiError` (UniFFI: FfiException) and
+     * leave no slot, writer or receive task behind.
      */
-    fun `wfdAttach`(`token`: kotlin.String, `host`: kotlin.Boolean)
-    
-    fun `wfdDetach`()
+    fun `wfdAttach`(`token`: kotlin.String, `host`: kotlin.Boolean): kotlin.ULong
     
     /**
-     * Feed bytes read from the WFD TCP socket.
+     * Called on socket EOF/close. Only the matching current generation is
+     * torn down; a late old-socket detach returns false and does nothing.
      */
-    fun `wfdReceive`(`data`: kotlin.ByteArray)
+    fun `wfdDetach`(`generation`: kotlin.ULong): kotlin.Boolean
+    
+    /**
+     * Feed bytes read from the WFD TCP socket. `Ok(false)` means the frame
+     * belonged to an old generation and was ignored without side effects;
+     * `Ok(true)` means it was fed to the matching live generation.
+     * Fatal parse/authentication errors return `Err(FfiError)` after cleaning
+     * only that generation and moving the router to its failure state.
+     */
+    fun `wfdReceive`(`generation`: kotlin.ULong, `data`: kotlin.ByteArray): kotlin.Boolean
+    
+    /**
+     * Explicit local Wi-Fi Direct reset (radio turned off, session reset, or
+     * full cleanup): force-clears the installed slot, any pending Offer and
+     * router WFD state regardless of generation. Returns true when a slot was
+     * cleared. Does not synchronously invoke `on_wifi_direct_stop`.
+     */
+    fun `wfdReset`(): kotlin.Boolean
+    
+    /**
+     * 返回该 generation 的 WFD 接收队列是否达到水位（字节）。
+     * 平台读线程在每次读取 socket 前查询；为 true 时短暂休眠以暂停读，
+     * 让 TCP 窗口把背压传回发送端。generation 失效或连接已关闭时返回 false。
+     */
+    fun `wfdRxBackpressured`(`generation`: kotlin.ULong, `watermarkBytes`: kotlin.ULong): kotlin.Boolean
     
     /**
      * Last Wi-Fi Direct failure reason, for diagnostics surfaces.
@@ -3275,6 +3868,22 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     }
     
 
+    
+    /**
+     * Android selection menu / Quick Settings tile: open a temporary Iroh
+     * window for at most 60 seconds when both LAN and Bluetooth are down.
+     */override fun `beginTempIroh`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_begin_temp_iroh(
+        it,
+        _status)
+}
+    }
+    
+    
+
     override fun `bluetoothLimitBytes`(): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
@@ -3370,15 +3979,33 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * PC side: accept the phone's `bt_pair_ok` reply; returns the phone node id.
+     * 宿主 Bluetooth socket 写入失败时通知核心，核心将立即剔除半开链路并降级。
+     */override fun `btNoteIoFailure`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_bt_note_io_failure(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * PC side: verify the phone's Proof against the outstanding challenge.
+     * Returns the authenticated phone node id and the Confirm frame that must
+     * be written back before the encrypted BtLink attach.
      */
-    @Throws(FfiException::class)override fun `btPairAccept`(`payload`: kotlin.ByteArray): kotlin.String {
-            return FfiConverterString.lift(
+    @Throws(FfiException::class)override fun `btPairAccept`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): FfiBtPairAccept {
+            return FfiConverterTypeFfiBtPairAccept.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_bt_pair_accept(
         it,
         
+        FfiConverterString.lower(`peer`),
         FfiConverterByteArray.lower(`payload`),_status)
 }
     }
@@ -3388,15 +4015,18 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * Phone side: answer a `bt_pair` frame (`Ok(None)` for other frames).
+     * Phone side: answer a `bt_pair` Request with a code-keyed Proof
+     * (`Ok(None)` for other frames). This neither trusts the PC nor consumes
+     * the locally stored code. `peer` is the caller's Bluetooth address.
      */
-    @Throws(FfiException::class)override fun `btPairAnswer`(`payload`: kotlin.ByteArray): kotlin.ByteArray? {
+    @Throws(FfiException::class)override fun `btPairAnswer`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): kotlin.ByteArray? {
             return FfiConverterOptionalByteArray.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_bt_pair_answer(
         it,
         
+        FfiConverterString.lower(`peer`),
         FfiConverterByteArray.lower(`payload`),_status)
 }
     }
@@ -3406,8 +4036,28 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * PC side: build the `bt_pair` bootstrap request written to the bonded
-     * RFCOMM socket.
+     * Phone side: verify the PC's host-proof Confirm through the same failure
+     * limiter. Only `Ok(true)` means the PC was authenticated and trusted.
+     */
+    @Throws(FfiException::class)override fun `btPairConfirm`(`peer`: kotlin.String, `payload`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_bt_pair_confirm(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterByteArray.lower(`payload`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * PC side: build the challenge-only `bt_pair` Request written to the
+     * bonded RFCOMM socket. The six-digit code is never included.
      */
     @Throws(FfiException::class)override fun `btPairRequest`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -3547,6 +4197,33 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     )
     }
     
+
+    
+    /**
+     * Moves one entry inside a peer's whitelisted root to its recycle bin.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteEntry`(`root`: kotlin.String, `rel`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_delete_entry(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
 
     
     /**
@@ -3950,7 +4627,8 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * PC side: true when `token` matches the pending code's BLE marker.
+     * PC side: true when `token` is a well-formed random discovery marker and
+     * a pairing round is live. This is a doorbell, never a code proof.
      */override fun `pairingMarkerMatches`(`token`: kotlin.ByteArray): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -3967,7 +4645,7 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * Phone side: current 30 s BLE pairing marker for the stored code.
+     * Phone side: current random BLE discovery marker for the live round.
      */override fun `pairingMarkerNow`(): kotlin.ByteArray? {
             return FfiConverterOptionalByteArray.lift(
     callWithHandle {
@@ -4008,6 +4686,23 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_prepare_high_speed_channel(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * User explicitly chose zero-traffic direct transfer. Keep Wi-Fi Direct
+     * pinned even if an automatic LAN path becomes available.
+     */override fun `prepareHighSpeedChannelForced`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_prepare_high_speed_channel_forced(
         it,
         _status)
 }
@@ -4063,6 +4758,65 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
+     * Streams an already-open file descriptor directly to the peer without a
+     * staging copy. `route` is `auto`, `lan`, `wifi_direct` (alias `force_wfd`)
+     * or `iroh` (alias `force_remote`); explicit routes bypass the zero-traffic
+     * pre-check so the UI choice is authoritative. The core takes ownership of
+     * `fd` and closes it when the transfer ends.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pushFileFd`(`fd`: kotlin.Int, `rel`: kotlin.String, `totalSize`: kotlin.ULong, `route`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_push_file_fd(
+                uniffiHandle,
+                
+        FfiConverterInt.lower(`fd`),
+        FfiConverterString.lower(`rel`),
+        FfiConverterULong.lower(`totalSize`),
+        FfiConverterString.lower(`route`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Explicit local-LAN share route. Never falls back to Bluetooth,
+     * Wi-Fi Direct or iroh.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pushFileLanOnly`(`root`: kotlin.String, `rel`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_push_file_lan_only(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Explicit "send over relay instead" path after the zero-traffic valve
      * refused a large file. Always uses iroh, metered or not.
      */
@@ -4083,6 +4837,87 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
         { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Explicit "Wi-Fi Direct 近场直连" share route. Waits for the direct
+     * tunnel and never falls back to iroh or Bluetooth.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pushFileWifiDirect`(`root`: kotlin.String, `rel`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_push_file_wifi_direct(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 读取远程图片轻量预览（默认长边约 1600px）。
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `readImagePreview`(`root`: kotlin.String, `rel`: kotlin.String, `maxEdge`: kotlin.UInt) : FfiImagePreview {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_read_image_preview(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+        FfiConverterUInt.lower(`maxEdge`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiImagePreview.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 读取远程文本文件前段内容（最多 256 KiB，UTF-8/GBK 兼容）。
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `readTextPreview`(`root`: kotlin.String, `rel`: kotlin.String, `maxBytes`: kotlin.UInt) : FfiTextPreview {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_read_text_preview(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+        FfiConverterUInt.lower(`maxBytes`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiTextPreview.lift(it) },
         // Error FFI converter
         FfiException.ErrorHandler,
     )
@@ -4114,6 +4949,22 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_record_nearby_activity(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 热点开关或移动热点状态变化：刷新 LAN 地址、通过蓝牙/信令通告对端并
+     * 立即尝试 LAN 建连（不重置 Wi-Fi Direct）。
+     */override fun `refreshLanReachability`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_refresh_lan_reachability(
         it,
         _status)
 }
@@ -4163,6 +5014,33 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     }
 
     
+    /**
+     * Renames one entry inside a peer's whitelisted root.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `renameEntry`(`root`: kotlin.String, `rel`: kotlin.String, `newName`: kotlin.String) : FfiEntry {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_rename_entry(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`root`),
+        FfiConverterString.lower(`rel`),
+        FfiConverterString.lower(`newName`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiEntry.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
     @Throws(FfiException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `requestThumbnail`(`root`: kotlin.String, `rel`: kotlin.String) : kotlin.ByteArray {
@@ -4187,6 +5065,23 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
+     * Drops stale LAN and Wi-Fi Direct links after a network loss/switch.
+     * Platform network callbacks call this before deciding whether the peer is
+     * still reachable over a near-field channel.
+     */override fun `resetNearFieldLinks`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_reset_near_field_links(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * Nudges the paired desktop over an active `iroh` link to dial Bluetooth.
      */override fun `sendBtWake`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4203,6 +5098,31 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
+     * Replays the offline queue in order. Returns confirmed msg_ids.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendClipboardBatch`(`items`: List<FfiClipboardItem>) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_clipboard_batch(
+                uniffiHandle,
+                
+        FfiConverterSequenceTypeFfiClipboardItem.lower(`items`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Sends an original-resolution clipboard image (or a file to save).
      */
     @Throws(FfiException::class)
@@ -4211,6 +5131,93 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image(
+                uniffiHandle,
+                
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`format`),
+        FfiConverterTypeFfiImageTarget.lower(`target`),
+        FfiConverterOptionalString.lower(`suggestedName`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Explicit Iroh share route for a clipboard image.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendClipboardImageIroh`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_iroh(
+                uniffiHandle,
+                
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`format`),
+        FfiConverterTypeFfiImageTarget.lower(`target`),
+        FfiConverterOptionalString.lower(`suggestedName`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Background clipboard image capture: LAN only, never iroh/Bluetooth/WFD.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendClipboardImageLanOnly`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_lan_only(
+                uniffiHandle,
+                
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`format`),
+        FfiConverterTypeFfiImageTarget.lower(`target`),
+        FfiConverterOptionalString.lower(`suggestedName`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_airloom_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_airloom_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_airloom_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Explicit Wi-Fi Direct share route for a clipboard image.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendClipboardImageWifiDirect`(`bytes`: kotlin.ByteArray, `format`: kotlin.String, `target`: FfiImageTarget, `suggestedName`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_airloom_core_fn_method_airloomclient_send_clipboard_image_wifi_direct(
                 uniffiHandle,
                 
         FfiConverterByteArray.lower(`bytes`),
@@ -4318,6 +5325,24 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     
     
 
+    
+    /**
+     * Android app lifecycle: background enables the hard 5-minute iroh
+     * deadline; foreground clears deep sleep and starts iroh + near-field in
+     * parallel. Desktop never calls this.
+     */override fun `setAppForeground`(`foreground`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_set_app_foreground(
+        it,
+        
+        FfiConverterBoolean.lower(`foreground`),_status)
+}
+    }
+    
+    
+
     override fun `setBleConnected`(`connected`: kotlin.Boolean)
         = 
     callWithHandle {
@@ -4382,6 +5407,24 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
+     * Phone side: reports the local Bluetooth identity that is sent to the PC
+     * during stage-1 network pairing. Empty values are ignored.
+     */override fun `setLocalBtIdentity`(`btMac`: kotlin.String?, `bleId`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_set_local_bt_identity(
+        it,
+        
+        FfiConverterOptionalString.lower(`btMac`),
+        FfiConverterOptionalString.lower(`bleId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Phone side: stores the scanned/typed 6-digit pairing code.
      */
     @Throws(FfiException::class)override fun `setPairingCode`(`code`: kotlin.String)
@@ -4424,6 +5467,24 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
         it,
         
         FfiConverterString.lower(`reason`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Android hosts the Wi-Fi Direct group so it can request the 5 GHz band;
+     * Windows remains the client and joins the phone's group. Set before any
+     * prepare/publish call.
+     */override fun `setWifiDirectHostMode`(`host`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_set_wifi_direct_host_mode(
+        it,
+        
+        FfiConverterBoolean.lower(`host`),_status)
 }
     }
     
@@ -4535,6 +5596,39 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
     }
     
 
+    
+    /**
+     * Updates the stored credentials after the platform created its group and
+     * resolved the real endpoint (Android group owner address, Windows port).
+     */override fun `updateWifiDirectOffer`(`offer`: FfiWifiDirectOffer)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_update_wifi_direct_offer(
+        it,
+        
+        FfiConverterTypeFfiWifiDirectOffer.lower(`offer`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Android explicit foreground action (screen on, service launch, or UI
+     * entry): clear deep sleep and give the normal five-minute Iroh window.
+     */override fun `wakeIrohForForeground`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wake_iroh_for_foreground(
+        it,
+        _status)
+}
+    }
+    
+    
+
     override fun `wfdActive`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -4550,10 +5644,14 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
 
     
     /**
-     * Attach the authenticated WFD TCP tunnel. `host` is true on Windows.
+     * Attach the authenticated WFD TCP tunnel. `host` is true on the device
+     * that created the group (Android in the current role split). Returns the
+     * monotonically increasing generation that tags this exact connection.
+     * Rejected late attaches return an `FfiError` (UniFFI: FfiException) and
+     * leave no slot, writer or receive task behind.
      */
-    @Throws(FfiException::class)override fun `wfdAttach`(`token`: kotlin.String, `host`: kotlin.Boolean)
-        = 
+    @Throws(FfiException::class)override fun `wfdAttach`(`token`: kotlin.String, `host`: kotlin.Boolean): kotlin.ULong {
+            return FfiConverterULong.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_attach(
@@ -4563,36 +5661,88 @@ open class AirLoomClient: Disposable, AutoCloseable, AirLoomClientInterface
         FfiConverterBoolean.lower(`host`),_status)
 }
     }
-    
-    
-
-    override fun `wfdDetach`()
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_detach(
-        it,
-        _status)
-}
+    )
     }
-    
     
 
     
     /**
-     * Feed bytes read from the WFD TCP socket.
+     * Called on socket EOF/close. Only the matching current generation is
+     * torn down; a late old-socket detach returns false and does nothing.
+     */override fun `wfdDetach`(`generation`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_detach(
+        it,
+        
+        FfiConverterULong.lower(`generation`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Feed bytes read from the WFD TCP socket. `Ok(false)` means the frame
+     * belonged to an old generation and was ignored without side effects;
+     * `Ok(true)` means it was fed to the matching live generation.
+     * Fatal parse/authentication errors return `Err(FfiError)` after cleaning
+     * only that generation and moving the router to its failure state.
      */
-    @Throws(FfiException::class)override fun `wfdReceive`(`data`: kotlin.ByteArray)
-        = 
+    @Throws(FfiException::class)override fun `wfdReceive`(`generation`: kotlin.ULong, `data`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_receive(
         it,
         
+        FfiConverterULong.lower(`generation`),
         FfiConverterByteArray.lower(`data`),_status)
 }
     }
+    )
+    }
     
+
+    
+    /**
+     * Explicit local Wi-Fi Direct reset (radio turned off, session reset, or
+     * full cleanup): force-clears the installed slot, any pending Offer and
+     * router WFD state regardless of generation. Returns true when a slot was
+     * cleared. Does not synchronously invoke `on_wifi_direct_stop`.
+     */override fun `wfdReset`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_reset(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 返回该 generation 的 WFD 接收队列是否达到水位（字节）。
+     * 平台读线程在每次读取 socket 前查询；为 true 时短暂休眠以暂停读，
+     * 让 TCP 窗口把背压传回发送端。generation 失效或连接已关闭时返回 false。
+     */override fun `wfdRxBackpressured`(`generation`: kotlin.ULong, `watermarkBytes`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_airloom_core_fn_method_airloomclient_wfd_rx_backpressured(
+        it,
+        
+        FfiConverterULong.lower(`generation`),
+        FfiConverterULong.lower(`watermarkBytes`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -4675,6 +5825,90 @@ public object FfiConverterTypeAirLoomClient: FfiConverter<AirLoomClient, Long> {
 
     override fun write(value: AirLoomClient, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+/**
+ * PC-side result of verifying the phone's Bluetooth pairing Proof: the
+ * authenticated phone node id and the host-proof Confirm frame that must be
+ * sent back before attaching BtLink.
+ */
+data class FfiBtPairAccept (
+    var `peerId`: kotlin.String
+    , 
+    var `confirmFrame`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiBtPairAccept: FfiConverterRustBuffer<FfiBtPairAccept> {
+    override fun read(buf: ByteBuffer): FfiBtPairAccept {
+        return FfiBtPairAccept(
+            FfiConverterString.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiBtPairAccept) = (
+            FfiConverterString.allocationSize(value.`peerId`) +
+            FfiConverterByteArray.allocationSize(value.`confirmFrame`)
+    )
+
+    override fun write(value: FfiBtPairAccept, buf: ByteBuffer) {
+            FfiConverterString.write(value.`peerId`, buf)
+            FfiConverterByteArray.write(value.`confirmFrame`, buf)
+    }
+}
+
+
+
+/**
+ * One persisted offline-queue entry replayed over the active channel.
+ */
+data class FfiClipboardItem (
+    var `msgId`: kotlin.String
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiClipboardItem: FfiConverterRustBuffer<FfiClipboardItem> {
+    override fun read(buf: ByteBuffer): FfiClipboardItem {
+        return FfiClipboardItem(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiClipboardItem) = (
+            FfiConverterString.allocationSize(value.`msgId`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: FfiClipboardItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`msgId`, buf)
+            FfiConverterString.write(value.`text`, buf)
     }
 }
 
@@ -4802,6 +6036,57 @@ public object FfiConverterTypeFfiEntry: FfiConverterRustBuffer<FfiEntry> {
             FfiConverterULong.write(value.`size`, buf)
             FfiConverterULong.write(value.`modifiedMs`, buf)
             FfiConverterBoolean.write(value.`isImage`, buf)
+    }
+}
+
+
+
+/**
+ * 远程图片轻量预览结果。
+ */
+data class FfiImagePreview (
+    var `mime`: kotlin.String
+    , 
+    var `width`: kotlin.UInt
+    , 
+    var `height`: kotlin.UInt
+    , 
+    var `bytes`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiImagePreview: FfiConverterRustBuffer<FfiImagePreview> {
+    override fun read(buf: ByteBuffer): FfiImagePreview {
+        return FfiImagePreview(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiImagePreview) = (
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterByteArray.allocationSize(value.`bytes`)
+    )
+
+    override fun write(value: FfiImagePreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterByteArray.write(value.`bytes`, buf)
     }
 }
 
@@ -5197,6 +6482,8 @@ data class FfiStatus (
     , 
     var `wifiDirectActive`: kotlin.Boolean
     , 
+    var `localLanOnline`: kotlin.Boolean
+    , 
     var `nearbyState`: kotlin.String
     
 ){
@@ -5224,6 +6511,7 @@ public object FfiConverterTypeFfiStatus: FfiConverterRustBuffer<FfiStatus> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
         )
     }
@@ -5239,6 +6527,7 @@ public object FfiConverterTypeFfiStatus: FfiConverterRustBuffer<FfiStatus> {
             FfiConverterString.allocationSize(value.`outputDir`) +
             FfiConverterBoolean.allocationSize(value.`bleConnected`) +
             FfiConverterBoolean.allocationSize(value.`wifiDirectActive`) +
+            FfiConverterBoolean.allocationSize(value.`localLanOnline`) +
             FfiConverterString.allocationSize(value.`nearbyState`)
     )
 
@@ -5253,7 +6542,54 @@ public object FfiConverterTypeFfiStatus: FfiConverterRustBuffer<FfiStatus> {
             FfiConverterString.write(value.`outputDir`, buf)
             FfiConverterBoolean.write(value.`bleConnected`, buf)
             FfiConverterBoolean.write(value.`wifiDirectActive`, buf)
+            FfiConverterBoolean.write(value.`localLanOnline`, buf)
             FfiConverterString.write(value.`nearbyState`, buf)
+    }
+}
+
+
+
+/**
+ * 远程文本片段预览结果。
+ */
+data class FfiTextPreview (
+    var `text`: kotlin.String
+    , 
+    var `truncated`: kotlin.Boolean
+    , 
+    var `totalSize`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiTextPreview: FfiConverterRustBuffer<FfiTextPreview> {
+    override fun read(buf: ByteBuffer): FfiTextPreview {
+        return FfiTextPreview(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiTextPreview) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`truncated`) +
+            FfiConverterULong.allocationSize(value.`totalSize`)
+    )
+
+    override fun write(value: FfiTextPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`truncated`, buf)
+            FfiConverterULong.write(value.`totalSize`, buf)
     }
 }
 
@@ -5280,6 +6616,11 @@ data class FfiTransfer (
     var `channel`: kotlin.String?
     , 
     var `savedPath`: kotlin.String?
+    , 
+    /**
+     * Sender stage while active: `hash`, `start`, `ack`, or `chunk`.
+     */
+    var `phase`: kotlin.String?
     
 ){
     
@@ -5305,6 +6646,7 @@ public object FfiConverterTypeFfiTransfer: FfiConverterRustBuffer<FfiTransfer> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -5317,7 +6659,8 @@ public object FfiConverterTypeFfiTransfer: FfiConverterRustBuffer<FfiTransfer> {
             FfiConverterString.allocationSize(value.`state`) +
             FfiConverterOptionalString.allocationSize(value.`error`) +
             FfiConverterOptionalString.allocationSize(value.`channel`) +
-            FfiConverterOptionalString.allocationSize(value.`savedPath`)
+            FfiConverterOptionalString.allocationSize(value.`savedPath`) +
+            FfiConverterOptionalString.allocationSize(value.`phase`)
     )
 
     override fun write(value: FfiTransfer, buf: ByteBuffer) {
@@ -5330,6 +6673,7 @@ public object FfiConverterTypeFfiTransfer: FfiConverterRustBuffer<FfiTransfer> {
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterOptionalString.write(value.`channel`, buf)
             FfiConverterOptionalString.write(value.`savedPath`, buf)
+            FfiConverterOptionalString.write(value.`phase`, buf)
     }
 }
 
@@ -5780,6 +7124,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiClipboardItem: FfiConverterRustBuffer<List<FfiClipboardItem>> {
+    override fun read(buf: ByteBuffer): List<FfiClipboardItem> {
+        val len = buf.getInt()
+        return List<FfiClipboardItem>(len) {
+            FfiConverterTypeFfiClipboardItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiClipboardItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiClipboardItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiClipboardItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiClipboardItem.write(it, buf)
         }
     }
 }

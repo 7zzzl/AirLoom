@@ -7,8 +7,6 @@ import android.os.Environment
 import android.provider.Settings
 import java.io.File
 
-enum class ClipboardMode { SHIZUKU, ADB, MANUAL }
-
 /** Small SharedPreferences-backed settings store (SQLite would be overkill). */
 class AppSettings private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -33,11 +31,10 @@ class AppSettings private constructor(context: Context) {
         get() = prefs.getBoolean("clipboard_enabled", true)
         set(value) = prefs.edit().putBoolean("clipboard_enabled", value).apply()
 
-    var clipboardMode: ClipboardMode
-        get() = runCatching {
-            ClipboardMode.valueOf(prefs.getString("clipboard_mode", ClipboardMode.SHIZUKU.name)!!)
-        }.getOrDefault(ClipboardMode.SHIZUKU)
-        set(value) = prefs.edit().putString("clipboard_mode", value.name).apply()
+    /** Whether the Quick Settings clipboard tile is currently present. */
+    var clipboardTileAdded: Boolean
+        get() = prefs.getBoolean("clipboard_tile_added", false)
+        set(value) = prefs.edit().putBoolean("clipboard_tile_added", value).apply()
 
     var notificationForward: Boolean
         get() = prefs.getBoolean("notification_forward", true)
@@ -78,6 +75,16 @@ class AppSettings private constructor(context: Context) {
     var galleryRefresh: Boolean
         get() = prefs.getBoolean("gallery_refresh", true)
         set(value) = prefs.edit().putBoolean("gallery_refresh", value).apply()
+
+    /** Show file extensions in the file manager list (folders are unaffected). */
+    var showFileExtensions: Boolean
+        get() = prefs.getBoolean("file_show_extensions", true)
+        set(value) = prefs.edit().putBoolean("file_show_extensions", value).apply()
+
+    /** Show Windows system entries and dot-prefixed hidden files in the file manager. */
+    var showHiddenItems: Boolean
+        get() = prefs.getBoolean("file_show_hidden_items", true)
+        set(value) = prefs.edit().putBoolean("file_show_hidden_items", value).apply()
 
     var relayUrls: String
         get() = prefs.getString("relay_urls", "") ?: ""

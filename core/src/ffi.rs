@@ -5,7 +5,9 @@
 //! a single rich error enum. Everything is a thin conversion on top of
 //! [`crate::node::AirLoomCore`]; the core stays UI-agnostic.
 
-use std::sync::Arc;
+use std::any::Any;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -17,8 +19,8 @@ use crate::node::{
 };
 use crate::pairing::{PairingPayload, TrustedPeer, DEFAULT_CODE_TTL};
 use crate::protocol::{
-    now_ms, FileEntry, ImageTarget, NotificationImage, NotificationMsg, TransferAction,
-    WfdSignalKind,
+    now_ms, ClipboardBatchItem, FileEntry, ImageTarget, NotificationImage, NotificationMsg,
+    TransferAction, WfdSignalKind,
 };
 use crate::transport::{ChannelKind, WifiDirectOffer};
 
@@ -105,6 +107,23 @@ pub struct FfiEntry {
     pub is_image: bool,
 }
 
+/// 远程文本片段预览结果。
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiTextPreview {
+    pub text: String,
+    pub truncated: bool,
+    pub total_size: u64,
+}
+
+/// 远程图片轻量预览结果。
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiImagePreview {
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
 impl From<FileEntry> for FfiEntry {
     fn from(entry: FileEntry) -> Self {
         FfiEntry {
@@ -128,9 +147,26 @@ pub struct FfiPeer {
     pub short_id: String,
 }
 
+/// One persisted offline-queue entry replayed over the active channel.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiClipboardItem {
+    pub msg_id: String,
+    pub text: String,
+}
+
+impl From<FfiClipboardItem> for ClipboardBatchItem {
+    fn from(item: FfiClipboardItem) -> Self {
+        ClipboardBatchItem {
+            msg_id: item.msg_id,
+            text: item.text,
+        }
+    }
+}
+
 fn channel_str(channel: ChannelKind) -> String {
     match channel {
         ChannelKind::Lan => "lan",
+        ChannelKind::LocalLan => "lan",
         ChannelKind::Bluetooth => "bluetooth",
         ChannelKind::WifiDirect => "wifi_direct",
         ChannelKind::RemoteP2p => "remote_p2p",
@@ -214,6 +250,7 @@ pub struct FfiStatus {
     pub output_dir: String,
     pub ble_connected: bool,
     pub wifi_direct_active: bool,
+    pub local_lan_online: bool,
     pub nearby_state: String,
 }
 
@@ -230,6 +267,7 @@ impl From<StatusSnapshot> for FfiStatus {
             output_dir: status.output_dir,
             ble_connected: status.ble_connected,
             wifi_direct_active: status.wifi_direct_active,
+            local_lan_online: status.local_lan_online,
             nearby_state: status.nearby_state,
         }
     }
@@ -296,6 +334,15 @@ pub struct FfiPairResult {
     pub bt_mac: Option<String>,
 }
 
+/// PC-side result of verifying the phone's Bluetooth pairing Proof: the
+/// authenticated phone node id and the host-proof Confirm frame that must be
+/// sent back before attaching BtLink.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiBtPairAccept {
+    pub peer_id: String,
+    pub confirm_frame: Vec<u8>,
+}
+
 /// Transfer progress pushed to the host.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiTransfer {
@@ -308,6 +355,8 @@ pub struct FfiTransfer {
     pub error: Option<String>,
     pub channel: Option<String>,
     pub saved_path: Option<String>,
+    /// Sender stage while active: `hash`, `start`, `ack`, or `chunk`.
+    pub phase: Option<String>,
 }
 
 impl From<TransferUpdate> for FfiTransfer {
@@ -333,6 +382,7 @@ impl From<TransferUpdate> for FfiTransfer {
             error: update.error,
             channel: update.channel,
             saved_path: update.saved_path,
+            phase: update.phase,
         }
     }
 }
@@ -388,6 +438,11 @@ pub struct FfiNotificationImage {
 pub trait AirLoomCallbacks: Send + Sync {
     fn on_peer_state(&self, peer: Option<FfiPeer>);
     fn on_clipboard_text(&self, text: String);
+    /// A replayed batch chunk from the peer. `final_chunk` marks the end of one
+    /// ordered replay so the host can keep only the newest item in its clipboard.
+    fn on_clipboard_batch(&self, texts: Vec<String>, final_chunk: bool);
+    /// Message ids confirmed by the peer; the phone removes them from its queue.
+    fn on_clipboard_ack(&self, msg_ids: Vec<String>);
     fn on_notification(
         &self,
         package: String,
@@ -419,23 +474,120 @@ pub trait AirLoomCallbacks: Send + Sync {
     fn on_wfd_chunk(&self, data: Vec<u8>);
     /// The peer asked this host to start its on-demand access point.
     fn on_wifi_direct_prepare(&self);
+    /// Stop the local Wi-Fi Direct group/socket and restore the normal network.
+    fn on_wifi_direct_stop(&self, reason: String);
+    /// The peer aborted Wi-Fi Direct; tear down any local attempt.
+    fn on_wifi_direct_peer_abort(&self, reason: String);
     /// Wi-Fi Direct credentials arrived over BLE.
     fn on_wifi_direct_offer(&self, offer: FfiWifiDirectOffer);
     /// True while a large transfer is waiting for Wi-Fi Direct setup.
     fn on_wfd_waiting(&self, waiting: bool);
+    /// The sender's streaming file hash made real progress. The host renews
+    /// its nearby-link idle lease synchronously; hash completion/cancellation
+    /// stops the heartbeat without any further call.
+    fn on_wfd_hash_activity(&self);
 }
 
 struct CallbackBridge {
     host: Arc<dyn AirLoomCallbacks>,
 }
 
+/// Log budget for host-callback panics: errors are valuable, but a broken
+/// callback invoked for every packet must not turn into a disk-log flood.
+const CALLBACK_PANIC_LOG_INTERVAL: Duration = Duration::from_secs(5);
+const CALLBACK_PANIC_LOG_MAX_CHARS: usize = 512;
+
+#[derive(Default)]
+struct CallbackPanicLogState {
+    last_log: Option<Instant>,
+    suppressed: u64,
+}
+
+static CALLBACK_PANIC_LOG: Mutex<CallbackPanicLogState> = Mutex::new(CallbackPanicLogState {
+    last_log: None,
+    suppressed: 0,
+});
+
+fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
+    let raw = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload");
+    let mut message: String = raw.chars().take(CALLBACK_PANIC_LOG_MAX_CHARS).collect();
+    if raw.chars().count() > CALLBACK_PANIC_LOG_MAX_CHARS {
+        message.push_str("…");
+    }
+    message
+}
+
+fn log_callback_panic(name: &str, payload: &(dyn Any + Send)) {
+    let now = Instant::now();
+    let mut state = CALLBACK_PANIC_LOG
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state
+        .last_log
+        .is_some_and(|last| now.duration_since(last) < CALLBACK_PANIC_LOG_INTERVAL)
+    {
+        state.suppressed = state.suppressed.saturating_add(1);
+        return;
+    }
+    let suppressed = std::mem::take(&mut state.suppressed);
+    state.last_log = Some(now);
+    drop(state);
+    let detail = panic_payload_message(payload);
+    if suppressed > 0 {
+        crate::log_error!(
+            "callback",
+            "host callback {name} panicked ({suppressed} previous callback panic log(s) suppressed): {detail}"
+        );
+    } else {
+        crate::log_error!("callback", "host callback {name} panicked: {detail}");
+    }
+}
+
+/// Runs a host-implemented callback behind a Rust unwind boundary.
+///
+/// UniFFI's `extern "C"` callback shims abort the process if a panic unwinds
+/// through them. Swallowing the unwind here keeps a faulty Kotlin callback
+/// from killing the core's transport/state tasks; the failure is logged with
+/// rate limiting and the surrounding task continues normally.
+fn invoke_callback<F: FnOnce()>(name: &'static str, callback: F) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)) {
+        log_callback_panic(name, payload.as_ref());
+    }
+}
+
 impl CoreCallbacks for CallbackBridge {
     fn on_peer_state(&self, peer: Option<PeerSnapshot>) {
-        self.host.on_peer_state(peer.map(FfiPeer::from));
+        invoke_callback("on_peer_state", || {
+            self.host.on_peer_state(peer.map(FfiPeer::from));
+        });
     }
 
     fn on_clipboard_text(&self, text: String) {
-        self.host.on_clipboard_text(text);
+        invoke_callback("on_clipboard_text", || {
+            self.host.on_clipboard_text(text);
+        });
+    }
+
+    fn on_clipboard_batch(&self, texts: Vec<String>) {
+        invoke_callback("on_clipboard_batch", || {
+            self.host.on_clipboard_batch(texts, true);
+        });
+    }
+
+    fn on_clipboard_batch_chunk(&self, texts: Vec<String>, final_chunk: bool) {
+        invoke_callback("on_clipboard_batch", || {
+            self.host.on_clipboard_batch(texts, final_chunk);
+        });
+    }
+
+    fn on_clipboard_ack(&self, msg_ids: Vec<String>) {
+        invoke_callback("on_clipboard_ack", || {
+            self.host.on_clipboard_ack(msg_ids);
+        });
     }
 
     fn on_notification(&self, notification: NotificationMsg) {
@@ -458,15 +610,17 @@ impl CoreCallbacks for CallbackBridge {
                     })
             })
             .collect();
-        self.host.on_notification(
-            notification.package,
-            notification.app_name.unwrap_or_default(),
-            notification.title,
-            notification.body,
-            icon,
-            images,
-            notification.posted_ms,
-        );
+        invoke_callback("on_notification", || {
+            self.host.on_notification(
+                notification.package,
+                notification.app_name.unwrap_or_default(),
+                notification.title,
+                notification.body,
+                icon,
+                images,
+                notification.posted_ms,
+            );
+        });
     }
 
     fn on_image(
@@ -476,43 +630,79 @@ impl CoreCallbacks for CallbackBridge {
         bytes: Vec<u8>,
         saved_path: Option<String>,
     ) {
-        let target = match target {
-            ImageTarget::Clipboard => FfiImageTarget::Clipboard,
-            ImageTarget::SaveFile => FfiImageTarget::SaveFile,
-        };
-        self.host.on_image(target, format, bytes, saved_path);
+        invoke_callback("on_image", || {
+            let target = match target {
+                ImageTarget::Clipboard => FfiImageTarget::Clipboard,
+                ImageTarget::SaveFile => FfiImageTarget::SaveFile,
+            };
+            self.host.on_image(target, format, bytes, saved_path);
+        });
     }
 
     fn on_transfer(&self, update: TransferUpdate) {
-        self.host.on_transfer(update.into());
+        invoke_callback("on_transfer", || {
+            self.host.on_transfer(update.into());
+        });
     }
 
     fn on_nearby_chunk(&self, data: Vec<u8>) {
-        self.host.on_nearby_chunk(data);
+        invoke_callback("on_nearby_chunk", || {
+            self.host.on_nearby_chunk(data);
+        });
     }
 
     fn on_bluetooth_bytes(&self, data: Vec<u8>) {
-        self.host.on_bluetooth_bytes(data);
+        invoke_callback("on_bluetooth_bytes", || {
+            self.host.on_bluetooth_bytes(data);
+        });
     }
 
     fn on_bluetooth_state(&self, connected: bool) {
-        self.host.on_bluetooth_state(connected);
+        invoke_callback("on_bluetooth_state", || {
+            self.host.on_bluetooth_state(connected);
+        });
     }
 
     fn on_wfd_chunk(&self, data: Vec<u8>) {
-        self.host.on_wfd_chunk(data);
+        invoke_callback("on_wfd_chunk", || {
+            self.host.on_wfd_chunk(data);
+        });
     }
 
     fn on_wifi_direct_prepare(&self) {
-        self.host.on_wifi_direct_prepare();
+        invoke_callback("on_wifi_direct_prepare", || {
+            self.host.on_wifi_direct_prepare();
+        });
+    }
+
+    fn on_wifi_direct_stop(&self, reason: String) {
+        invoke_callback("on_wifi_direct_stop", || {
+            self.host.on_wifi_direct_stop(reason);
+        });
+    }
+
+    fn on_wifi_direct_peer_abort(&self, reason: String) {
+        invoke_callback("on_wifi_direct_peer_abort", || {
+            self.host.on_wifi_direct_peer_abort(reason);
+        });
     }
 
     fn on_wifi_direct_offer(&self, offer: WifiDirectOffer) {
-        self.host.on_wifi_direct_offer(offer.into());
+        invoke_callback("on_wifi_direct_offer", || {
+            self.host.on_wifi_direct_offer(offer.into());
+        });
     }
 
     fn on_wfd_waiting(&self, waiting: bool) {
-        self.host.on_wfd_waiting(waiting);
+        invoke_callback("on_wfd_waiting", || {
+            self.host.on_wfd_waiting(waiting);
+        });
+    }
+
+    fn on_wfd_hash_activity(&self) {
+        invoke_callback("on_wfd_hash_activity", || {
+            self.host.on_wfd_hash_activity();
+        });
     }
 }
 
@@ -608,6 +798,19 @@ impl AirLoomClient {
         self.core.prepare_high_speed_channel()
     }
 
+    /// User explicitly chose zero-traffic direct transfer. Keep Wi-Fi Direct
+    /// pinned even if an automatic LAN path becomes available.
+    pub fn prepare_high_speed_channel_forced(&self) -> bool {
+        self.core.prepare_high_speed_channel_forced()
+    }
+
+    /// Android hosts the Wi-Fi Direct group so it can request the 5 GHz band;
+    /// Windows remains the client and joins the phone's group. Set before any
+    /// prepare/publish call.
+    pub fn set_wifi_direct_host_mode(&self, host: bool) {
+        self.core.set_wifi_direct_host_mode(host);
+    }
+
     pub fn set_ble_connected(&self, connected: bool) {
         self.core.set_ble_connected(connected);
     }
@@ -635,6 +838,12 @@ impl AirLoomClient {
 
     pub fn wifi_direct_offer(&self) -> Option<FfiWifiDirectOffer> {
         self.core.wifi_direct_offer().map(FfiWifiDirectOffer::from)
+    }
+
+    /// Updates the stored credentials after the platform created its group and
+    /// resolved the real endpoint (Android group owner address, Windows port).
+    pub fn update_wifi_direct_offer(&self, offer: FfiWifiDirectOffer) {
+        self.core.update_wifi_direct_offer(&offer.into());
     }
 
     pub fn clear_wifi_direct_offer(&self) {
@@ -718,6 +927,11 @@ impl AirLoomClient {
         self.core.bt_ping()
     }
 
+    /// 宿主 Bluetooth socket 写入失败时通知核心，核心将立即剔除半开链路并降级。
+    pub fn bt_note_io_failure(&self) {
+        self.core.bt_note_io_failure();
+    }
+
     /// Nudges the paired desktop over an active `iroh` link to dial Bluetooth.
     pub fn send_bt_wake(&self) -> bool {
         self.core.send_bt_wake()
@@ -727,20 +941,44 @@ impl AirLoomClient {
         self.core.nearby_send_offer(&offer.into())
     }
 
-    /// Attach the authenticated WFD TCP tunnel. `host` is true on Windows.
-    pub fn wfd_attach(&self, token: String, host: bool) -> Result<(), FfiError> {
-        self.core.wfd_attach(&token, host)?;
-        Ok(())
+    /// Attach the authenticated WFD TCP tunnel. `host` is true on the device
+    /// that created the group (Android in the current role split). Returns the
+    /// monotonically increasing generation that tags this exact connection.
+    /// Rejected late attaches return an `FfiError` (UniFFI: FfiException) and
+    /// leave no slot, writer or receive task behind.
+    pub fn wfd_attach(&self, token: String, host: bool) -> Result<u64, FfiError> {
+        Ok(self.core.wfd_attach(&token, host)?)
     }
 
-    /// Feed bytes read from the WFD TCP socket.
-    pub fn wfd_receive(&self, data: Vec<u8>) -> Result<(), FfiError> {
-        self.core.wfd_receive(data)?;
-        Ok(())
+    /// Feed bytes read from the WFD TCP socket. `Ok(false)` means the frame
+    /// belonged to an old generation and was ignored without side effects;
+    /// `Ok(true)` means it was fed to the matching live generation.
+    /// Fatal parse/authentication errors return `Err(FfiError)` after cleaning
+    /// only that generation and moving the router to its failure state.
+    pub fn wfd_receive(&self, generation: u64, data: Vec<u8>) -> Result<bool, FfiError> {
+        Ok(self.core.wfd_receive(generation, data)?)
     }
 
-    pub fn wfd_detach(&self) {
-        self.core.wfd_detach();
+    /// 返回该 generation 的 WFD 接收队列是否达到水位（字节）。
+    /// 平台读线程在每次读取 socket 前查询；为 true 时短暂休眠以暂停读，
+    /// 让 TCP 窗口把背压传回发送端。generation 失效或连接已关闭时返回 false。
+    pub fn wfd_rx_backpressured(&self, generation: u64, watermark_bytes: u64) -> bool {
+        self.core
+            .wfd_rx_backpressured(generation, watermark_bytes)
+    }
+
+    /// Called on socket EOF/close. Only the matching current generation is
+    /// torn down; a late old-socket detach returns false and does nothing.
+    pub fn wfd_detach(&self, generation: u64) -> bool {
+        self.core.wfd_detach(generation)
+    }
+
+    /// Explicit local Wi-Fi Direct reset (radio turned off, session reset, or
+    /// full cleanup): force-clears the installed slot, any pending Offer and
+    /// router WFD state regardless of generation. Returns true when a slot was
+    /// cleared. Does not synchronously invoke `on_wifi_direct_stop`.
+    pub fn wfd_reset(&self) -> bool {
+        self.core.wfd_reset()
     }
 
     pub fn wfd_active(&self) -> bool {
@@ -815,12 +1053,13 @@ impl AirLoomClient {
         })
     }
 
-    /// PC side: true when `token` matches the pending code's BLE marker.
+    /// PC side: true when `token` is a well-formed random discovery marker and
+    /// a pairing round is live. This is a doorbell, never a code proof.
     pub fn pairing_marker_matches(&self, token: Vec<u8>) -> bool {
         self.core.pairing_marker_matches(&token)
     }
 
-    /// Phone side: current 30 s BLE pairing marker for the stored code.
+    /// Phone side: current random BLE discovery marker for the live round.
     pub fn pairing_marker_now(&self) -> Option<Vec<u8>> {
         self.core.pairing_marker_now()
     }
@@ -831,6 +1070,12 @@ impl AirLoomClient {
         Ok(())
     }
 
+    /// Phone side: reports the local Bluetooth identity that is sent to the PC
+    /// during stage-1 network pairing. Empty values are ignored.
+    pub fn set_local_bt_identity(&self, bt_mac: Option<String>, ble_id: Option<String>) {
+        self.core.set_local_bt_identity(bt_mac, ble_id);
+    }
+
     pub fn clear_pairing_code(&self) {
         self.core.clear_pairing_code();
     }
@@ -839,20 +1084,42 @@ impl AirLoomClient {
         self.core.pairing_code_active()
     }
 
-    /// PC side: build the `bt_pair` bootstrap request written to the bonded
-    /// RFCOMM socket.
+    /// PC side: build the challenge-only `bt_pair` Request written to the
+    /// bonded RFCOMM socket. The six-digit code is never included.
     pub fn bt_pair_request(&self) -> Result<Vec<u8>, FfiError> {
         Ok(self.core.bt_pair_request()?)
     }
 
-    /// Phone side: answer a `bt_pair` frame (`Ok(None)` for other frames).
-    pub fn bt_pair_answer(&self, payload: Vec<u8>) -> Result<Option<Vec<u8>>, FfiError> {
-        Ok(self.core.bt_pair_answer(&payload)?)
+    /// Phone side: answer a `bt_pair` Request with a code-keyed Proof
+    /// (`Ok(None)` for other frames). This neither trusts the PC nor consumes
+    /// the locally stored code. `peer` is the caller's Bluetooth address.
+    pub fn bt_pair_answer(
+        &self,
+        peer: String,
+        payload: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, FfiError> {
+        Ok(self.core.bt_pair_answer(&peer, &payload)?)
     }
 
-    /// PC side: accept the phone's `bt_pair_ok` reply; returns the phone node id.
-    pub fn bt_pair_accept(&self, payload: Vec<u8>) -> Result<String, FfiError> {
-        Ok(self.core.bt_pair_accept(&payload)?)
+    /// PC side: verify the phone's Proof against the outstanding challenge.
+    /// Returns the authenticated phone node id and the Confirm frame that must
+    /// be written back before the encrypted BtLink attach.
+    pub fn bt_pair_accept(
+        &self,
+        peer: String,
+        payload: Vec<u8>,
+    ) -> Result<FfiBtPairAccept, FfiError> {
+        let (peer_id, confirm_frame) = self.core.bt_pair_accept(&peer, &payload)?;
+        Ok(FfiBtPairAccept {
+            peer_id,
+            confirm_frame,
+        })
+    }
+
+    /// Phone side: verify the PC's host-proof Confirm through the same failure
+    /// limiter. Only `Ok(true)` means the PC was authenticated and trusted.
+    pub fn bt_pair_confirm(&self, peer: String, payload: Vec<u8>) -> Result<bool, FfiError> {
+        Ok(self.core.bt_pair_confirm(&peer, &payload)?)
     }
 
     /// Renames this device (clamped, non-empty) and syncs it over Bluetooth.
@@ -879,6 +1146,7 @@ impl AirLoomClient {
     }
 
     pub async fn reconnect(&self) -> Result<bool, FfiError> {
+        self.core.trigger_iroh_reconnect();
         Ok(self.core.reconnect().await?)
     }
 
@@ -932,6 +1200,57 @@ impl AirLoomClient {
         Ok(())
     }
 
+    /// Background clipboard image capture: LAN only, never iroh/Bluetooth/WFD.
+    pub async fn send_clipboard_image_lan_only(
+        &self,
+        bytes: Vec<u8>,
+        format: String,
+        target: FfiImageTarget,
+        suggested_name: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.core
+            .send_clipboard_image_lan_only(&bytes, &format, target.into(), suggested_name)
+            .await?;
+        Ok(())
+    }
+
+    /// Explicit Wi-Fi Direct share route for a clipboard image.
+    pub async fn send_clipboard_image_wifi_direct(
+        &self,
+        bytes: Vec<u8>,
+        format: String,
+        target: FfiImageTarget,
+        suggested_name: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.core
+            .send_clipboard_image_wifi_direct(&bytes, &format, target.into(), suggested_name)
+            .await?;
+        Ok(())
+    }
+
+    /// Explicit Iroh share route for a clipboard image.
+    pub async fn send_clipboard_image_iroh(
+        &self,
+        bytes: Vec<u8>,
+        format: String,
+        target: FfiImageTarget,
+        suggested_name: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.core
+            .send_clipboard_image_iroh(&bytes, &format, target.into(), suggested_name)
+            .await?;
+        Ok(())
+    }
+
+    /// Replays the offline queue in order. Returns confirmed msg_ids.
+    pub async fn send_clipboard_batch(
+        &self,
+        items: Vec<FfiClipboardItem>,
+    ) -> Result<Vec<String>, FfiError> {
+        let items = items.into_iter().map(Into::into).collect();
+        Ok(self.core.send_clipboard_batch(items).await?)
+    }
+
     pub async fn list_remote_dir(
         &self,
         root: String,
@@ -944,6 +1263,26 @@ impl AirLoomClient {
             .into_iter()
             .map(FfiEntry::from)
             .collect())
+    }
+
+    /// Renames one entry inside a peer's whitelisted root.
+    pub async fn rename_entry(
+        &self,
+        root: String,
+        rel: String,
+        new_name: String,
+    ) -> Result<FfiEntry, FfiError> {
+        Ok(self
+            .core
+            .rename_entry(&root, &rel, &new_name)
+            .await?
+            .into())
+    }
+
+    /// Moves one entry inside a peer's whitelisted root to its recycle bin.
+    pub async fn delete_entry(&self, root: String, rel: String) -> Result<(), FfiError> {
+        self.core.delete_entry(&root, &rel).await?;
+        Ok(())
     }
 
     /// Roots the paired computer currently exposes to this phone.
@@ -964,6 +1303,44 @@ impl AirLoomClient {
         Ok(self.core.request_thumbnail(&root, &rel).await?)
     }
 
+    /// 读取远程文本文件前段内容（最多 256 KiB，UTF-8/GBK 兼容）。
+    pub async fn read_text_preview(
+        &self,
+        root: String,
+        rel: String,
+        max_bytes: u32,
+    ) -> Result<FfiTextPreview, FfiError> {
+        let preview = self
+            .core
+            .read_text_preview(&root, &rel, max_bytes)
+            .await?;
+        Ok(FfiTextPreview {
+            text: preview.text,
+            truncated: preview.truncated,
+            total_size: preview.total_size,
+        })
+    }
+
+    /// 读取远程图片轻量预览（默认长边约 1600px）。
+    pub async fn read_image_preview(
+        &self,
+        root: String,
+        rel: String,
+        max_edge: u32,
+    ) -> Result<FfiImagePreview, FfiError> {
+        let preview = self
+            .core
+            .read_image_preview(&root, &rel, max_edge)
+            .await?;
+        let bytes = preview.to_bytes()?;
+        Ok(FfiImagePreview {
+            mime: preview.mime,
+            width: preview.width,
+            height: preview.height,
+            bytes,
+        })
+    }
+
     /// Pushes one whitelisted local file to the peer; returns a transfer id.
     /// Runs explicitly on the core tokio pool so callbacks like `on_wfd_chunk`
     /// never execute on the Android UI thread.
@@ -971,6 +1348,36 @@ impl AirLoomClient {
         let core = Arc::clone(&self.core);
         self.runtime
             .spawn(async move { core.push_file(&root, &rel).await })
+            .await
+            .map_err(|err| FfiError::Core {
+                msg: format!("task join: {err}"),
+            })?
+            .map_err(Into::into)
+    }
+
+    /// Explicit local-LAN share route. Never falls back to Bluetooth,
+    /// Wi-Fi Direct or iroh.
+    pub async fn push_file_lan_only(&self, root: String, rel: String) -> Result<String, FfiError> {
+        let core = Arc::clone(&self.core);
+        self.runtime
+            .spawn(async move { core.push_file_lan_only(&root, &rel).await })
+            .await
+            .map_err(|err| FfiError::Core {
+                msg: format!("task join: {err}"),
+            })?
+            .map_err(Into::into)
+    }
+
+    /// Explicit "Wi-Fi Direct 近场直连" share route. Waits for the direct
+    /// tunnel and never falls back to iroh or Bluetooth.
+    pub async fn push_file_wifi_direct(
+        &self,
+        root: String,
+        rel: String,
+    ) -> Result<String, FfiError> {
+        let core = Arc::clone(&self.core);
+        self.runtime
+            .spawn(async move { core.push_file_wifi_direct(&root, &rel).await })
             .await
             .map_err(|err| FfiError::Core {
                 msg: format!("task join: {err}"),
@@ -995,11 +1402,37 @@ impl AirLoomClient {
             .map_err(Into::into)
     }
 
+    /// Streams an already-open file descriptor directly to the peer without a
+    /// staging copy. `route` is `auto`, `lan`, `wifi_direct` (alias `force_wfd`)
+    /// or `iroh` (alias `force_remote`); explicit routes bypass the zero-traffic
+    /// pre-check so the UI choice is authoritative. The core takes ownership of
+    /// `fd` and closes it when the transfer ends.
+    pub async fn push_file_fd(
+        &self,
+        fd: i32,
+        rel: String,
+        total_size: u64,
+        route: String,
+    ) -> Result<String, FfiError> {
+        let core = Arc::clone(&self.core);
+        self.runtime
+            .spawn(async move {
+                core.push_file_fd_route(fd, &rel, total_size, &route)
+                    .await
+            })
+            .await
+            .map_err(|err| FfiError::Core {
+                msg: format!("task join: {err}"),
+            })?
+            .map_err(Into::into)
+    }
+
     /// Deletes a remote file inside one of the peer's whitelisted roots.
     pub async fn delete_remote(&self, root: String, rel: String) -> Result<(), FfiError> {
         self.core.delete_remote(&root, &rel).await?;
         Ok(())
     }
+
 
     /// Downloads one remote file into the output directory; returns a transfer id.
     pub async fn fetch_file(
@@ -1036,9 +1469,41 @@ impl AirLoomClient {
             .map_err(Into::into)
     }
 
+    /// Android app lifecycle: background enables the hard 5-minute iroh
+    /// deadline; foreground clears deep sleep and starts iroh + near-field in
+    /// parallel. Desktop never calls this.
+    pub fn set_app_foreground(&self, foreground: bool) {
+        self.core.set_app_foreground(foreground);
+    }
+
+    /// Android explicit foreground action (screen on, service launch, or UI
+    /// entry): clear deep sleep and give the normal five-minute Iroh window.
+    pub fn wake_iroh_for_foreground(&self) {
+        self.core.wake_iroh_for_foreground();
+    }
+
+    /// Android selection menu / Quick Settings tile: open a temporary Iroh
+    /// window for at most 60 seconds when both LAN and Bluetooth are down.
+    pub fn begin_temp_iroh(&self) {
+        self.core.begin_temp_iroh();
+    }
+
     /// Refreshes local LAN addresses and probes direct LAN when network changes.
     pub async fn notify_network_change(&self) {
         self.core.notify_network_change().await;
+    }
+
+    /// 热点开关或移动热点状态变化：刷新 LAN 地址、通过蓝牙/信令通告对端并
+    /// 立即尝试 LAN 建连（不重置 Wi-Fi Direct）。
+    pub fn refresh_lan_reachability(&self) {
+        self.core.refresh_lan_reachability();
+    }
+
+    /// Drops stale LAN and Wi-Fi Direct links after a network loss/switch.
+    /// Platform network callbacks call this before deciding whether the peer is
+    /// still reachable over a near-field channel.
+    pub fn reset_near_field_links(&self) {
+        self.core.reset_near_field_links();
     }
 
     /// Immediately drops the active iroh session when all OS networks disappear.
@@ -1070,5 +1535,84 @@ impl AirLoomClient {
     /// Stops background tasks and closes the endpoint.
     pub async fn shutdown(&self) {
         self.core.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PanicProbe {
+        calls_after_panic: AtomicUsize,
+    }
+
+    impl AirLoomCallbacks for PanicProbe {
+        fn on_peer_state(&self, _peer: Option<FfiPeer>) {}
+        fn on_clipboard_text(&self, _text: String) {}
+        fn on_clipboard_batch(&self, _texts: Vec<String>, _final_chunk: bool) {}
+        fn on_clipboard_ack(&self, _msg_ids: Vec<String>) {}
+        fn on_notification(
+            &self,
+            _package: String,
+            _app_name: String,
+            _title: String,
+            _body: String,
+            _icon_png: Option<Vec<u8>>,
+            _images: Vec<FfiNotificationImage>,
+            _posted_ms: u64,
+        ) {
+        }
+        fn on_image(
+            &self,
+            _target: FfiImageTarget,
+            _format: String,
+            _bytes: Vec<u8>,
+            _saved_path: Option<String>,
+        ) {
+        }
+        fn on_transfer(&self, _update: FfiTransfer) {}
+        fn on_nearby_chunk(&self, _data: Vec<u8>) {}
+        fn on_bluetooth_bytes(&self, _data: Vec<u8>) {}
+        fn on_bluetooth_state(&self, _connected: bool) {
+            self.calls_after_panic.fetch_add(1, Ordering::SeqCst);
+        }
+        fn on_wfd_chunk(&self, _data: Vec<u8>) {}
+        fn on_wifi_direct_prepare(&self) {
+            panic!("simulated host callback failure");
+        }
+        fn on_wifi_direct_stop(&self, _reason: String) {}
+        fn on_wifi_direct_peer_abort(&self, _reason: String) {}
+        fn on_wifi_direct_offer(&self, _offer: FfiWifiDirectOffer) {}
+        fn on_wfd_waiting(&self, _waiting: bool) {}
+        fn on_wfd_hash_activity(&self) {}
+    }
+
+    #[test]
+    fn host_callback_panics_are_contained_and_later_callbacks_still_run() {
+        let probe = Arc::new(PanicProbe {
+            calls_after_panic: AtomicUsize::new(0),
+        });
+        let bridge = CallbackBridge {
+            host: probe.clone(),
+        };
+
+        // Both invocations unwind inside the bridge; in particular the second
+        // one exercises the rate-limited panic-log branch.
+        bridge.on_wifi_direct_prepare();
+        bridge.on_wifi_direct_prepare();
+        bridge.on_bluetooth_state(true);
+
+        assert_eq!(probe.calls_after_panic.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn panic_payload_logging_is_bounded() {
+        let long = "x".repeat(CALLBACK_PANIC_LOG_MAX_CHARS + 50);
+        let rendered = panic_payload_message(&long);
+        assert_eq!(rendered.chars().count(), CALLBACK_PANIC_LOG_MAX_CHARS + 1);
+        assert!(rendered.ends_with('…'));
+        let borrowed: &(dyn Any + Send) = &"short panic";
+        assert_eq!(panic_payload_message(borrowed), "short panic");
     }
 }

@@ -24,6 +24,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -83,7 +84,8 @@ object BluetoothNearby {
     /** Upper bound for the first (pairing bootstrap or BtLink hello) frame. */
     private const val MAX_BOOTSTRAP_FRAME = 65_536
 
-    /** Advertise rotation. The core also rotates its token on the same cadence. */
+    /** Upper refresh cap for the advertised payload; the core owns rotation
+     * (15-minute near-field token windows, random pairing marker per round). */
     private const val ADVERTISE_ROTATE_MS = 15 * 60 * 1000L
 
     /** How often the token/permission snapshot is refreshed when idle. */
@@ -101,6 +103,9 @@ object BluetoothNearby {
     /** Send a lightweight RFCOMM ping if no bytes arrive within 4s, and close if silent for 10s. */
     private const val KEEPALIVE_IDLE_MS = 4_000L
     private const val KEEPALIVE_TIMEOUT_MS = 10_000L
+
+    /** 有界写队列容量：核心回调只入队不阻塞，慢速 RFCOMM 由独立单线程按序写出。 */
+    private const val WRITE_QUEUE_CAPACITY = 256
 
     /** Used only when the core has not published its UUID yet (e.g. old core). */
     private const val FALLBACK_SERVICE_UUID = "8f0a2c9d-4b6e-4f1a-9e2d-7c5b3a1d0e64"
@@ -143,9 +148,9 @@ object BluetoothNearby {
     @Volatile private var connected = false
 
     /**
-     * While pairing, the 10-byte advertised payload comes from the core's
-     * pairing marker (derived from the pairing code) instead of the normal
-     * near-field token, so the PC can find this phone for system pairing.
+     * While pairing, the 10-byte advertised payload is a fresh random discovery
+     * marker from the core (never derived from the 6-digit code), so the PC can
+     * find this phone for system pairing without leaking offline-guessable data.
      */
     @Volatile private var pairingMode = false
 
@@ -178,9 +183,28 @@ object BluetoothNearby {
     @Volatile private var serverSocket: BluetoothServerSocket? = null
     @Volatile private var clientSocket: BluetoothSocket? = null
     @Volatile private var output: OutputStream? = null
+    /** 每次 RFCOMM 会话绑定递增；旧会话的 finally 不得影响新会话。 */
+    @Volatile private var connectionGeneration = 0L
     @Volatile private var lastRxAt = 0L
     @Volatile private var pingSent = false
+    /**
+     * 仅用于原子读取/替换 clientSocket、output 与 generation 引用。
+     * 绝不跨阻塞 write/read 持有，保证 stop()/closeClientSocket() 能立即
+     * 取得引用并直接 close socket 打断阻塞 IO。
+     */
     private val writeLock = Any()
+
+    /** 一次会话的一条待发送帧；generation/socket 用于丢弃重连后的陈旧帧。 */
+    private class OutboundFrame(
+        val generation: Long,
+        val socket: BluetoothSocket,
+        val stream: OutputStream,
+        val data: ByteArray,
+    )
+
+    private val writeQueue = RfcommWriteQueue<OutboundFrame>(WRITE_QUEUE_CAPACITY) { frame ->
+        writeQueuedFrame(frame)
+    }
     /** Watches the system Bluetooth switch so advertising/listening resume after it is turned back on. */
     private var bluetoothStateReceiver: BroadcastReceiver? = null
     /** Set on STATE_ON so acceptLoop clears its backoff and skips any pending sleep. */
@@ -241,7 +265,7 @@ object BluetoothNearby {
         running = true
         housekeeping = scope.launch(Dispatchers.IO) { housekeepingLoop() }
         startAcceptLoop()
-        if (!connected && permissionOk && pairingMode) {
+        if (!connected && permissionOk && (paired || pairingMode)) {
             maybeAdvertise()
         } else {
             stopAdvertising()
@@ -344,7 +368,7 @@ object BluetoothNearby {
                     thread.interrupt()
                 }
                 if (!connected) {
-                    if (pairingMode) maybeAdvertise() else stopAdvertising()
+                    if (paired || pairingMode) maybeAdvertise() else stopAdvertising()
                     ensureHardwareScan()
                     startBurstScan("bluetooth_on")
                 }
@@ -362,14 +386,14 @@ object BluetoothNearby {
                                 activeThread.interrupt()
                             }
                         }
-                        if (pairingMode && advertisedAt == 0L) maybeAdvertise()
+                        if ((pairingMode || paired) && advertisedAt == 0L) maybeAdvertise()
                         ensureHardwareScan()
                     }
                 }
                 scope?.launch(Dispatchers.IO) {
                     delay(1_000L)
                     if (running && !connected) {
-                        if (pairingMode && advertisedAt == 0L) maybeAdvertise()
+                        if ((pairingMode || paired) && advertisedAt == 0L) maybeAdvertise()
                         ensureHardwareScan()
                     }
                 }
@@ -385,21 +409,57 @@ object BluetoothNearby {
         start(context, scope)
     }
 
-    /** Core -> phone framed bytes: write them to the authenticated socket. */
+    /** Core -> phone framed bytes: 入队后由独立写线程按序写出，绝不阻塞核心回调。 */
     fun onCoreBytes(data: ByteArray) {
-        val stream = synchronized(writeLock) { output }
-        if (stream == null) {
+        val frame = synchronized(writeLock) {
+            val stream = output
+            val socket = clientSocket
+            if (stream == null || socket == null) {
+                null
+            } else {
+                OutboundFrame(connectionGeneration, socket, stream, data)
+            }
+        }
+        if (frame == null) {
             Log.d(TAG, "dropping ${data.size} bytes with no RFCOMM peer")
+            CoreHolder.reportBluetoothIoFailure()
             return
         }
-        try {
-            synchronized(writeLock) {
-                stream.write(data)
-                stream.flush()
+        if (!writeQueue.offer(frame)) {
+            Log.w(TAG, "RFCOMM write queue overflow; closing half-open socket")
+            val wasCurrent = closeClientSocket("write queue overflow", frame.socket)
+            if (wasCurrent) {
+                CoreHolder.reportBluetoothIoFailure()
             }
-        } catch (err: IOException) {
-            Log.i(TAG, "RFCOMM write ended: ${err.message}")
-            closeClientSocket("write failed")
+        }
+    }
+
+    /** 由独立写线程按序执行；阻塞 IO 全程不持 writeLock。 */
+    private fun writeQueuedFrame(frame: OutboundFrame) {
+        val stillCurrent = synchronized(writeLock) {
+            connectionGeneration == frame.generation &&
+                clientSocket === frame.socket &&
+                output === frame.stream
+        }
+        if (!stillCurrent) return
+        try {
+            // 阻塞写入发生在 writeLock 之外；close/stop 直接 close socket
+            // 即可打断这里并让 catch 完成清理。
+            frame.stream.write(frame.data)
+            frame.stream.flush()
+        } catch (err: Exception) {
+            if (err !is IOException) {
+                Log.w(TAG, "RFCOMM write error: ${err.message}")
+            } else {
+                Log.i(TAG, "RFCOMM write ended: ${err.message}")
+            }
+            // 只关闭本次写入失败的那个会话；若已重连到新 socket，绝不能误杀新会话。
+            val wasCurrent = closeClientSocket("write failed", frame.socket)
+            if (wasCurrent) {
+                CoreHolder.reportBluetoothIoFailure()
+            } else {
+                Log.i(TAG, "ignoring stale RFCOMM write failure")
+            }
         }
     }
 
@@ -411,7 +471,7 @@ object BluetoothNearby {
             connected = false
             updateState()
             closeClientSocket("core detached")
-            if (pairingMode) maybeAdvertise() else stopAdvertising()
+            if (paired || pairingMode) maybeAdvertise() else stopAdvertising()
             ensureHardwareScan()
         }
     }
@@ -460,18 +520,26 @@ object BluetoothNearby {
                         delay((ADVERTISE_RESTART_DELAY_MS - sinceDrop).coerceAtLeast(100L))
                         continue
                     }
-                    // Pairing markers advance every 30s; re-reading every 3s during pairing
-                    // keeps the advertised 10-byte payload current while idle ticks run every 15s.
+                }
+                if (pairingMode || paired) {
+                    // Re-read the core's current 10-byte payload on every poll (3s
+                    // during pairing, normal idle cadence otherwise). The core
+                    // rotates tokens on its own schedule, and we also refresh at
+                    // ADVERTISE_ROTATE_MS (15 minutes).
                     val token = currentAdvertiseToken()
-                    val stale = advertisedAt == 0L ||
-                        token != advertisedToken ||
-                        System.currentTimeMillis() - advertisedAt >= ADVERTISE_ROTATE_MS
-                    if (stale) startAdvertising(token)
+                    if (token.length != TOKEN_HEX_LENGTH) {
+                        stopAdvertising()
+                    } else {
+                        val stale = advertisedAt == 0L ||
+                            token != advertisedToken ||
+                            System.currentTimeMillis() - advertisedAt >= ADVERTISE_ROTATE_MS
+                        if (stale) startAdvertising(token)
+                    }
                 } else {
                     stopAdvertising()
                 }
             }
-            val needFastRetry = !connected && permissionOk && pairingMode && advertisedAt == 0L
+            val needFastRetry = !connected && permissionOk && (pairingMode || paired) && advertisedAt == 0L
             delay(if (needFastRetry) PAIRING_POLL_MS else pollDelay)
         }
     }
@@ -520,14 +588,18 @@ object BluetoothNearby {
     }
 
     /**
-     * The 10-byte payload to advertise right now: the core's pairing marker
-     * while pairing (falling back to the normal token when the core has no
-     * active code), and the normal near-field token otherwise.
+     * The 10-byte payload to advertise right now: only the core's pairing
+     * marker while pairing, and the normal near-field token otherwise.
+     *
+     * While pairing, never fall back to the ordinary token as a "marker": it
+     * would be advertised connectable with kind 0x01 and leak the private
+     * near-field token. An empty/invalid marker means "do not advertise".
      */
     private fun currentAdvertiseToken(): String {
         if (pairingMode) {
             val marker = runCatching { CoreHolder.clientOrNull()?.pairingMarkerNow() }.getOrNull()
             if (marker != null && marker.size == TOKEN_HEX_LENGTH / 2) return bytesToHex(marker)
+            return ""
         }
         return currentToken()
     }
@@ -582,15 +654,21 @@ object BluetoothNearby {
     @SuppressLint("MissingPermission")
     private fun startAdvertising(token: String) {
         val context = appContext ?: return
-        val tokenRaw = tokenBytes(token) ?: return
+        val tokenRaw = tokenBytes(token)
+        if (tokenRaw == null) {
+            // Never leave a previous payload (especially the normal near-field
+            // token) advertising when the payload for this mode is unavailable.
+            stopAdvertising()
+            return
+        }
         val adapter = adapter(context) ?: return
         if (!adapter.isEnabled) {
             Log.i(TAG, "adapter disabled; not advertising")
             return
         }
         // Strict 15-byte manufacturer payload: ALRM + kind + 10-byte token.
-        // Kind 0x01 is the pairing marker derived from the 6-digit code,
-        // 0x02 the normal rotating near-field token. The PC only wakes on this
+        // Kind 0x01 is a random per-round pairing discovery marker (not a code
+        // proof or code-derived HMAC), 0x02 the normal rotating near-field token. The PC only wakes on this
         // exact shape; device names and UUIDs are never put on the air.
         val kind = if (pairingMode) AD_KIND_PAIRING else AD_KIND_TOKEN
         val payload = ByteArray(PAYLOAD_LENGTH)
@@ -629,7 +707,10 @@ object BluetoothNearby {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
-            .setConnectable(false)
+            // Only the temporary pairing marker is connectable so Windows can
+            // run its own Bluetooth pairing against this phone. Normal
+            // near-field advertising stays non-connectable and private.
+            .setConnectable(kind == AD_KIND_PAIRING)
             .setTimeout(0)
             .build()
         val callback = object : AdvertiseCallback() {
@@ -912,14 +993,20 @@ object BluetoothNearby {
         }
     }
 
-    /** Restart pairing-marker advertising only while pairing mode is active. */
+    /**
+     * Advertise the pairing marker in pairing mode, or the ordinary private
+     * rotating token (`kind=0x02`, non-connectable) while already paired.
+     */
     private fun maybeAdvertise() {
-        if (!running || connected || !permissionOk || !pairingMode) {
+        if (!running || connected || !permissionOk || (!paired && !pairingMode)) {
             stopAdvertising()
             return
         }
         val token = currentAdvertiseToken()
-        if (token.length != TOKEN_HEX_LENGTH) return
+        if (token.length != TOKEN_HEX_LENGTH) {
+            stopAdvertising()
+            return
+        }
         startAdvertising(token)
     }
 
@@ -955,8 +1042,8 @@ object BluetoothNearby {
         if (!running) return
         refreshFlags()
         updateState()
-        if (!connected && permissionOk && paired) {
-            if (!pairingMode) stopAdvertising()
+        if (!connected && permissionOk && (paired || pairingMode)) {
+            maybeAdvertise()
             ensureHardwareScan()
             if (serverSocket != null) triggerBtWakeDebounced()
         }
@@ -981,11 +1068,7 @@ object BluetoothNearby {
             thread.interrupt()
         }
         if (!connected && permissionOk && (paired || pairingMode)) {
-            if (pairingMode) {
-                maybeAdvertise()
-            } else {
-                stopAdvertising()
-            }
+            maybeAdvertise()
             ensureHardwareScan()
             if (paired) {
                 startBurstScan("manual_reconnect")
@@ -1022,10 +1105,8 @@ object BluetoothNearby {
         }
 
         ensureHardwareScan()
-        if (pairingMode) {
-            maybeAdvertise()
-        } else {
-            stopAdvertising()
+        maybeAdvertise()
+        if (!pairingMode) {
             if (paired) startBurstScan("foreground_or_unlock")
             if (serverSocket != null) triggerBtWakeDebounced()
         }
@@ -1047,10 +1128,56 @@ object BluetoothNearby {
             return
         }
         ensureHardwareScan()
+        // Resume the ordinary non-connectable near-field token when paired.
+        maybeAdvertise()
         updateState()
     }
 
     // -- RFCOMM server --------------------------------------------------------------------
+
+    /**
+     * Best-effort local classic Bluetooth address for the stage-1 handshake.
+     * Android 10+ usually hides the real address from apps; when it does, the
+     * PC falls back to the BLE address captured from the pairing advertisement.
+     */
+    @SuppressLint("MissingPermission")
+    fun localBluetoothAddress(context: Context): String? {
+        val candidates = mutableListOf<String?>()
+        if (hasPermissions(context)) {
+            val adapter = adapter(context)
+            if (adapter != null) {
+                runCatching { candidates.add(adapter.address) }
+            }
+        }
+        runCatching {
+            candidates.add(
+                Settings.Secure.getString(context.contentResolver, "bluetooth_address"),
+            )
+        }
+        return candidates.asSequence()
+            .filterNotNull()
+            .map { it.trim().uppercase() }
+            .firstOrNull(::isRealBluetoothAddress)
+    }
+
+    private fun isRealBluetoothAddress(mac: String): Boolean {
+        if (!Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$").matches(mac)) return false
+        return mac != "02:00:00:00:00:00" && mac != "00:00:00:00:00:00" && mac != "FF:FF:FF:FF:FF:FF"
+    }
+
+    /**
+     * Stable app-scoped BLE identifier sent to the PC. It is deliberately not
+     * MAC-shaped: the PC uses the actual BLE address captured from the pairing
+     * advertisement for the WinRT pair request.
+     */
+    fun localBleId(context: Context): String {
+        val prefs = context.applicationContext
+            .getSharedPreferences("airloom_settings", Context.MODE_PRIVATE)
+        prefs.getString("ble_pairing_id", null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val id = UUID.randomUUID().toString()
+        prefs.edit().putString("ble_pairing_id", id).apply()
+        return id
+    }
 
     /**
      * Ask the OS to make the phone discoverable so Windows can initiate the
@@ -1191,20 +1318,33 @@ object BluetoothNearby {
             runCatching { socket.close() }
             return
         }
+        val out = try {
+            socket.outputStream
+        } catch (err: IOException) {
+            Log.i(TAG, "RFCOMM output stream unavailable: ${err.message}")
+            runCatching { socket.close() }
+            return
+        }
         var keepaliveJob: Job? = null
-        try {
-            val out = socket.outputStream
-            synchronized(writeLock) { output = out }
+        var oldSocket: BluetoothSocket? = null
+        val myGeneration = synchronized(writeLock) {
+            oldSocket = clientSocket?.takeIf { it !== socket }
+            connectionGeneration += 1
             clientSocket = socket
+            output = out
+            connectionGeneration
+        }
+        oldSocket?.let { runCatching { it.close() } }
+        try {
             lastRxAt = System.currentTimeMillis()
             pingSent = false
             keepaliveJob = scope?.launch(Dispatchers.IO) {
-                while (isActive && running && clientSocket === socket) {
+                while (isActive && running && connectionGeneration == myGeneration && clientSocket === socket) {
                     delay(1_000L)
                     val idle = System.currentTimeMillis() - lastRxAt
                     if (idle >= KEEPALIVE_TIMEOUT_MS) {
                         Log.w(TAG, "RFCOMM keepalive timeout (${idle}ms); closing half-open socket")
-                        closeClientSocket("keepalive timeout")
+                        closeClientSocket("keepalive timeout", socket)
                         break
                     }
                     if (connected && idle >= KEEPALIVE_IDLE_MS && !pingSent) {
@@ -1222,8 +1362,9 @@ object BluetoothNearby {
                 return
             }
             lastRxAt = System.currentTimeMillis()
+            val peerAddr = runCatching { socket.remoteDevice?.address }.getOrNull().orEmpty()
             val reply = try {
-                client.btPairAnswer(first)
+                client.btPairAnswer(peerAddr, first)
             } catch (err: Exception) {
                 Log.w(TAG, "btPairAnswer: ${err.message}")
                 return
@@ -1231,17 +1372,34 @@ object BluetoothNearby {
             if (reply != null) {
                 // Pairing bootstrap: answer the PC, then host the encrypted
                 // link. The PC's BtLink client hello follows in the stream.
-                synchronized(writeLock) {
-                    writeFrame(out, reply)
+                // 此时尚未挂载核心输出；同步写入不持 writeLock，close/stop 可打断。
+                writeFrame(out, reply)
+                lastRxAt = System.currentTimeMillis()
+                // Proof only proves the phone knows the six-digit code. Do not
+                // enter the paired read loop or attach until the PC has also
+                // proved the code in its Confirm frame bound to this challenge.
+                val confirmPayload = readBootstrapFrame(input)
+                if (confirmPayload == null) {
+                    Log.i(TAG, "RFCOMM peer closed before pairing confirmation")
+                    return
+                }
+                lastRxAt = System.currentTimeMillis()
+                val confirmed = try {
+                    client.btPairConfirm(peerAddr, confirmPayload)
+                } catch (err: Exception) {
+                    Log.w(TAG, "btPairConfirm: ${err.message}")
+                    return
+                }
+                if (!confirmed) {
+                    Log.w(TAG, "btPairConfirm rejected the PC proof")
+                    return
                 }
                 val initial = runCatching { client.btAttach(MAX_MTU.toUShort(), null) }
                     .onFailure { Log.w(TAG, "btAttach: ${it.message}") }
                     .getOrDefault(ByteArray(0))
                 if (initial.isNotEmpty()) {
-                    synchronized(writeLock) {
-                        out.write(initial)
-                        out.flush()
-                    }
+                    out.write(initial)
+                    out.flush()
                 }
                 markConnected()
             } else {
@@ -1251,10 +1409,8 @@ object BluetoothNearby {
                     .onFailure { Log.w(TAG, "btAttach: ${it.message}") }
                     .getOrDefault(ByteArray(0))
                 if (initial.isNotEmpty()) {
-                    synchronized(writeLock) {
-                        out.write(initial)
-                        out.flush()
-                    }
+                    out.write(initial)
+                    out.flush()
                 }
                 markConnected()
                 client.btFeed(framed(first))
@@ -1278,9 +1434,20 @@ object BluetoothNearby {
             Log.w(TAG, "RFCOMM session error: ${err.message}")
         } finally {
             keepaliveJob?.cancel()
-            synchronized(writeLock) { output = null }
-            if (clientSocket === socket) clientSocket = null
+            val isCurrentGeneration = connectionGeneration == myGeneration
+            if (isCurrentGeneration) {
+                synchronized(writeLock) {
+                    if (clientSocket === socket) {
+                        clientSocket = null
+                        output = null
+                    }
+                }
+            }
             runCatching { socket.close() }
+            if (!isCurrentGeneration) {
+                Log.i(TAG, "stale RFCOMM session ended; keeping active session")
+                return
+            }
             connected = false
             lastBtDropAt = 0L
             runCatching { CoreHolder.clientOrNull()?.btDetach() }
@@ -1295,7 +1462,7 @@ object BluetoothNearby {
             updateState()
             Log.i(TAG, "RFCOMM peer disconnected")
             ensureHardwareScan()
-            if (pairingMode) maybeAdvertise() else stopAdvertising()
+            maybeAdvertise()
         }
     }
 
@@ -1340,10 +1507,27 @@ object BluetoothNearby {
         out.flush()
     }
 
-    private fun closeClientSocket(reason: String) {
-        val socket = clientSocket ?: return
-        Log.i(TAG, "closing RFCOMM: $reason")
-        runCatching { socket.close() }
+    /**
+     * 关闭当前 RFCOMM 会话；传入 [expected] 时仅当它仍是当前会话才清理字段，
+     * 否则只关闭旧 socket，避免旧回调误关重连后的新会话。返回是否关闭了当前会话。
+     */
+    private fun closeClientSocket(reason: String, expected: BluetoothSocket? = null): Boolean {
+        var currentToClose: BluetoothSocket? = null
+        var staleToClose: BluetoothSocket? = null
+        synchronized(writeLock) {
+            val current = clientSocket
+            if (current != null && (expected == null || current === expected)) {
+                Log.i(TAG, "closing RFCOMM: $reason")
+                clientSocket = null
+                output = null
+                currentToClose = current
+            } else if (expected != null && current !== expected) {
+                staleToClose = expected
+            }
+        }
+        currentToClose?.let { runCatching { it.close() } }
+        staleToClose?.let { runCatching { it.close() } }
+        return currentToClose != null
     }
 
     private fun adapter(context: Context): BluetoothAdapter? =

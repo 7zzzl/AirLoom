@@ -23,10 +23,13 @@ use windows::Devices::Bluetooth::Advertisement::{
     BluetoothLEScanningMode, BluetoothLEManufacturerData,
 };
 use windows::Devices::Bluetooth::Rfcomm::{RfcommDeviceService, RfcommServiceId};
-use windows::Devices::Bluetooth::{BluetoothAdapter, BluetoothCacheMode, BluetoothDevice};
-use windows::Devices::Enumeration::DeviceInformation;
+use windows::Devices::Bluetooth::{
+    BluetoothAdapter, BluetoothCacheMode, BluetoothDevice, BluetoothLEDevice,
+};
+use windows::Devices::Enumeration::DevicePairingResultStatus;
 use windows::Devices::Radios::RadioState;
 use windows::Foundation::TypedEventHandler;
+use windows_future::{AsyncStatus, IAsyncOperation};
 use windows::Networking::Sockets::{SocketProtectionLevel, StreamSocket};
 use windows::Storage::Streams::{DataReader, DataWriter, InputStreamOptions};
 use windows::Win32::Devices::Bluetooth::{
@@ -64,7 +67,17 @@ const KEEPALIVE_TIMEOUT_MS: u64 = 8_000;
 /// marker advertisement does not query the bonded list on every packet.
 const BOND_CACHE_TTL: Duration = Duration::from_secs(5);
 /// Budget for the plaintext-inside-encrypted-RFCOMM pairing bootstrap frame.
-const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(5);
+const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one Windows system-pairing prompt may stay unanswered before the
+/// worker cancels and retries (the user asked for a 5 second retry cadence).
+const PAIRING_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Total budget for the PC-initiated Windows system pairing stage.
+const PAIRING_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Grace period after seeing a matching phone BLE pairing marker before the
+/// PC falls back to the Bluetooth-only (6-digit manual code) pairing path.
+const PAIRING_MANUAL_GRACE: Duration = Duration::from_secs(2);
+/// The QR/pairing session stays quiet and scanning until this long after open.
+const PAIRING_SCAN_TTL: Duration = Duration::from_secs(120);
 /// Upper bound for the bootstrap frame length (4-byte big-endian prefix).
 const BOOTSTRAP_MAX: usize = 65_536;
 /// RFCOMM is a byte stream, so fragmentation only bounds JSON payload size;
@@ -112,6 +125,102 @@ struct Bt {
     win32_cache_at: Mutex<Option<Instant>>,
     win32_refreshing: AtomicBool,
     raw_sample_logged: AtomicBool,
+    /// Pairing-session generation + cancellation token. A stale worker/cancel
+    /// must not be able to finish, clear or re-stage a newer QR round.
+    pairing: Mutex<PairingControl>,
+    pairing_done: AtomicBool,
+    /// Set only after the phone has asked to pair (or OS pairing succeeded):
+    /// allows an unpaired PC to dial RFCOMM for bootstrap.
+    pairing_attach_allowed: AtomicBool,
+    /// BLE address learned from the phone's matching pairing advertisement.
+    pairing_ble_addr: AtomicU64,
+    pairing_stage: Mutex<String>,
+    /// Serializes top-level begin/cancel operations (state change + worker join).
+    pairing_op: Mutex<()>,
+    /// The background worker for the current/last round, joined on cancel/begin.
+    pairing_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// After the user cancelled pairing we stay quiet (no unpaired idle watcher)
+    /// until the next explicit pairing round or a fresh Bluetooth start.
+    pairing_idle_suppressed: AtomicBool,
+}
+
+/// Pure generation/cancellation state for one QR pairing round.
+///
+/// The control block is protected by `Bt::pairing`. Workers capture only the
+/// `Arc<AtomicBool>` cancel token for their own generation, so cancellation
+/// takes effect even while a WinRT wait is in flight and a late finish from an
+/// older worker is rejected by the generation check.
+struct PairingControl {
+    generation: u64,
+    active: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Default for PairingControl {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            active: false,
+            cancelled: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl PairingControl {
+    fn begin(&mut self) -> u64 {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.active = true;
+        self.cancelled = Arc::new(AtomicBool::new(false));
+        self.generation
+    }
+
+    fn cancel(&mut self) -> bool {
+        let was_active = self.is_active();
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.active = false;
+        was_active
+    }
+
+    fn is_live(&self, generation: u64) -> bool {
+        self.active
+            && self.generation == generation
+            && !self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn is_active(&self) -> bool {
+        self.active && !self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn finish(&mut self, generation: u64) -> bool {
+        if !self.is_live(generation) {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.active = false;
+        true
+    }
+
+    #[cfg(test)]
+    fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+}
+
+fn lock_pairing() -> std::sync::MutexGuard<'static, PairingControl> {
+    bt().pairing.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_pairing_op() -> std::sync::MutexGuard<'static, ()> {
+    bt().pairing_op.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_pairing_worker() -> std::sync::MutexGuard<'static, Option<std::thread::JoinHandle<()>>> {
+    bt().pairing_worker.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_pairing_stage() -> std::sync::MutexGuard<'static, String> {
+    bt().pairing_stage.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 static BT: OnceLock<Bt> = OnceLock::new();
@@ -340,35 +449,626 @@ fn saved_phone_mac(app: &AppHandle) -> Option<u64> {
     core.trusted_bt_mac().and_then(|mac| parse_mac(&mac))
 }
 
-/// Called when the PC pairing dialog is (re)opened: dial the bonded phone every
-/// few seconds while a pairing code is pending. This does not depend on BLE
-/// advertisements at all, so pairing still works when the phone cannot
-/// advertise or the watcher misses it — only the Windows system bond and the
-/// phone's RFCOMM server are required.
-pub fn pairing_window_open(app: &AppHandle) {
-    static DIALING: AtomicBool = AtomicBool::new(false);
-    if DIALING.swap(true, Ordering::SeqCst) {
+fn pairing_session_active() -> bool {
+    lock_pairing().is_active()
+}
+
+fn pairing_session_live(generation: u64) -> bool {
+    lock_pairing().is_live(generation)
+}
+
+/// Generation-aware stage transition for the background pairing worker.
+/// Returns false when the round was cancelled or replaced.
+fn set_pairing_stage_for(app: &AppHandle, generation: u64, stage: &str) -> bool {
+    let changed = {
+        let control = lock_pairing();
+        if !control.is_live(generation) {
+            return false;
+        }
+        let mut slot = lock_pairing_stage();
+        if slot.as_str() == stage {
+            return true;
+        }
+        *slot = stage.to_string();
+        true
+    };
+    if changed {
+        emit_status(app);
+    }
+    true
+}
+
+/// Promote the *current* live round from waiting_scan to `stage` (the phone's
+/// first pairing advertisement arrived). Never moves an already later stage
+/// backwards, and never emits for a dead round.
+fn promote_pairing_stage_from_waiting(app: &AppHandle, stage: &str) -> bool {
+    let changed = {
+        let control = lock_pairing();
+        if !control.is_active() {
+            return false;
+        }
+        let mut slot = lock_pairing_stage();
+        if slot.as_str() != "waiting_scan" {
+            return false;
+        }
+        *slot = stage.to_string();
+        true
+    };
+    if changed {
+        emit_status(app);
+    }
+    true
+}
+
+/// Atomically finish the live round. A stale worker cannot finish a newer
+/// round and cannot clear the newer round's core pairing code (that clear
+/// happens while the pairing lock still proves this generation is current).
+fn complete_pairing_session(
+    app: &AppHandle,
+    generation: u64,
+    hint: Option<&str>,
+    done: bool,
+    clear_core_pairing: bool,
+) -> bool {
+    let finished = {
+        let mut control = lock_pairing();
+        if !control.finish(generation) {
+            return false;
+        }
+        if clear_core_pairing {
+            if let Some(core) = app.state::<AppState>().core() {
+                core.cancel_pairing();
+            }
+        }
+        bt().pairing_done.store(done, Ordering::SeqCst);
+        if !done {
+            // A failed round must never leave a previous attach override live.
+            bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+        }
+        *lock_pairing_stage() = if done { "done".to_string() } else { String::new() };
+        if let Some(hint) = hint {
+            *bt().pairing_hint.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint.to_string());
+        }
+        true
+    };
+    if finished {
+        emit_status(app);
+    }
+    finished
+}
+
+/// Stage-1 network trust is complete, so the QR dialog may close immediately
+/// while Bluetooth pairing continues in this background session.
+fn mark_pairing_ui_done_for(app: &AppHandle, generation: u64) -> bool {
+    let changed = {
+        let control = lock_pairing();
+        if !control.is_live(generation) {
+            return false;
+        }
+        !bt().pairing_done.swap(true, Ordering::SeqCst)
+    };
+    if changed {
+        emit_status(app);
+    }
+    true
+}
+
+/// Allow the post-pairing attach override only while this generation is live.
+fn allow_pairing_attach_for(generation: u64) -> bool {
+    let control = lock_pairing();
+    if !control.is_live(generation) {
+        return false;
+    }
+    bt().pairing_attach_allowed.store(true, Ordering::SeqCst);
+    true
+}
+
+#[derive(Clone, Copy)]
+enum PairTarget {
+    Classic(u64),
+    Ble(u64),
+}
+
+impl PairTarget {
+    fn address(self) -> u64 {
+        match self {
+            Self::Classic(address) | Self::Ble(address) => address,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Classic(_) => "classic",
+            Self::Ble(_) => "ble",
+        }
+    }
+}
+
+fn push_pair_target(out: &mut Vec<PairTarget>, target: PairTarget) {
+    let address = target.address();
+    if let Some(existing) = out.iter_mut().find(|item| item.address() == address) {
+        if matches!(target, PairTarget::Classic(_)) && !matches!(*existing, PairTarget::Classic(_)) {
+            *existing = target;
+        }
         return;
     }
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        for _ in 0..90 {
-            if bt().shutting_down.load(Ordering::SeqCst) || bt().connected.load(Ordering::SeqCst) {
-                break;
+    out.push(target);
+}
+
+/// Known-system identities for the trusted phone. This is what lets an already
+/// OS-paired phone skip the 30 s BLE-address wait and Android's discoverable
+/// window: Android hides its classic MAC on 10+, so the desktop must reuse the
+/// trusted MAC or the Win32 paired table entry it already has.
+fn app_pairing_candidates(app: &AppHandle) -> Vec<PairTarget> {
+    let mut out = Vec::new();
+    if let Some(address) = saved_phone_mac(app) {
+        push_pair_target(&mut out, PairTarget::Classic(address));
+    }
+    let wanted = trusted_peer_name(app)
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty());
+    if let Some(wanted) = wanted {
+        for peer in win32_paired_devices() {
+            if peer.name.to_lowercase().contains(&wanted) {
+                push_pair_target(&mut out, PairTarget::Classic(peer.address));
             }
-            let core = handle.state::<AppState>().core();
-            let (pending, trusted) = match core.as_ref() {
-                Some(core) => (core.pairing_pending(), !core.trusted_peers().is_empty()),
-                None => (false, false),
-            };
-            if !pending || trusted {
-                break;
-            }
-            attempt(&handle);
-            std::thread::sleep(Duration::from_millis(3_000));
         }
-        DIALING.store(false, Ordering::SeqCst);
+    }
+    out
+}
+
+fn pairing_candidates(
+    peer: Option<&airloom_core::NetworkPairPeer>,
+    known: &[PairTarget],
+) -> Vec<PairTarget> {
+    let mut out = Vec::new();
+    for target in known {
+        push_pair_target(&mut out, *target);
+    }
+    if let Some(peer) = peer {
+        if let Some(address) = peer.bt_mac.as_deref().and_then(parse_mac) {
+            push_pair_target(&mut out, PairTarget::Classic(address));
+        }
+        if let Some(address) = peer.ble_id.as_deref().and_then(parse_mac) {
+            push_pair_target(&mut out, PairTarget::Ble(address));
+        }
+    }
+    let captured = bt().pairing_ble_addr.load(Ordering::SeqCst);
+    if captured != 0 {
+        push_pair_target(&mut out, PairTarget::Ble(captured));
+    }
+    out
+}
+
+/// Wait for a WinRT async operation while also honoring pairing-session
+/// cancellation. Returns None on timeout or cancellation.
+fn wait_async<T: windows::core::RuntimeType + 'static>(
+    operation: &IAsyncOperation<T>,
+    timeout: Duration,
+    generation: u64,
+) -> Result<Option<T>, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !pairing_session_live(generation) {
+            let _ = operation.Cancel();
+            return Ok(None);
+        }
+        match operation
+            .Status()
+            .map_err(|err| format!("读取系统配对状态失败：{err}"))?
+        {
+            AsyncStatus::Completed => {
+                return operation
+                    .GetResults()
+                    .map(Some)
+                    .map_err(|err| format!("读取系统配对结果失败：{err}"));
+            }
+            AsyncStatus::Canceled => return Ok(None),
+            AsyncStatus::Error => {
+                return Err("Windows 系统配对操作失败".to_string());
+            }
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            let _ = operation.Cancel();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+fn pair_target(
+    target: PairTarget,
+    deadline: Instant,
+    generation: u64,
+) -> Result<bool, String> {
+    init_rt();
+    let lookup_budget = PAIRING_ATTEMPT_TIMEOUT
+        .min(deadline.saturating_duration_since(Instant::now()));
+    let device_info = match target {
+        PairTarget::Classic(address) => {
+            bt_log(&format!("PAIRING_LOOKUP classic={}", format_mac(address)));
+            let operation = BluetoothDevice::FromBluetoothAddressAsync(address)
+                .map_err(|err| format!("查找系统蓝牙设备失败：{err}"))?;
+            match wait_async(&operation, lookup_budget, generation)? {
+                Some(device) => device
+                    .DeviceInformation()
+                    .map_err(|err| format!("读取系统蓝牙设备失败：{err}"))?,
+                None => return Ok(false),
+            }
+        }
+        PairTarget::Ble(address) => {
+            bt_log(&format!("PAIRING_LOOKUP ble={}", format_mac(address)));
+            let operation = BluetoothLEDevice::FromBluetoothAddressAsync(address)
+                .map_err(|err| format!("查找 BLE 设备失败：{err}"))?;
+            match wait_async(&operation, lookup_budget, generation)? {
+                Some(device) => device
+                    .DeviceInformation()
+                    .map_err(|err| format!("读取 BLE 设备信息失败：{err}"))?,
+                None => return Ok(false),
+            }
+        }
+    };
+    if !pairing_session_live(generation) {
+        return Ok(false);
+    }
+    // An already OS-paired phone must not show the Windows pairing prompt
+    // again. PairAsync would report AlreadyPaired only after the prompt path,
+    // and on some adapters it still flashes the system dialog.
+    let already_paired = device_info
+        .Pairing()
+        .map_err(|err| format!("准备系统蓝牙配对失败：{err}"))?
+        .IsPaired()
+        .map_err(|err| format!("读取系统配对状态失败：{err}"))?;
+    if already_paired {
+        if !pairing_session_live(generation) {
+            return Ok(false);
+        }
+        bt_log("PAIRING_OS_OK status=AlreadyPaired");
+        return Ok(true);
+    }
+    let mut last = String::from("无响应");
+    while Instant::now() < deadline {
+        if !pairing_session_live(generation) {
+            return Ok(false);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < Duration::from_millis(200) {
+            break;
+        }
+        let pairing = device_info
+            .Pairing()
+            .map_err(|err| format!("准备系统蓝牙配对失败：{err}"))?;
+        // Re-check immediately before PairAsync: a cancel that landed while we
+        // were querying/preparing the pairer must not pop the Windows prompt.
+        if !pairing_session_live(generation) {
+            return Ok(false);
+        }
+        let operation = pairing
+            .PairAsync()
+            .map_err(|err| format!("发起系统蓝牙配对失败：{err}"))?;
+        let wait = PAIRING_ATTEMPT_TIMEOUT.min(remaining);
+        match wait_async(&operation, wait, generation)? {
+            Some(result) => {
+                let status = result
+                    .Status()
+                    .map_err(|err| format!("读取系统配对结果状态失败：{err}"))?;
+                if status == DevicePairingResultStatus::Paired
+                    || status == DevicePairingResultStatus::AlreadyPaired
+                {
+                    bt_log(&format!("PAIRING_OS_OK status={status:?}"));
+                    return Ok(true);
+                }
+                last = format!("{status:?}");
+                bt_log(&format!("PAIRING_OS_RETRY status={last}"));
+            }
+            None => {
+                last = "等待弹窗超时".to_string();
+                bt_log("PAIRING_OS_RETRY no_response");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err(format!("系统蓝牙配对未完成（{last}）"))
+}
+
+fn pair_with_candidates(
+    app: &AppHandle,
+    candidates: &[PairTarget],
+    deadline: Instant,
+    generation: u64,
+) -> bool {
+    for (index, target) in candidates.iter().enumerate() {
+        if !pairing_session_live(generation) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let slots = (candidates.len() - index) as u32;
+        let budget = if slots <= 1 {
+            remaining
+        } else {
+            remaining / slots
+        };
+        let target_deadline = Instant::now() + budget;
+        bt_log(&format!(
+            "PAIRING_TARGET {} addr={} budget_ms={}",
+            target.label(),
+            format_mac(target.address()),
+            budget.as_millis()
+        ));
+        let result = pair_target(*target, target_deadline, generation);
+        if !pairing_session_live(generation) {
+            return false;
+        }
+        match result {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(err) => {
+                bt_log(&format!("PAIRING_TARGET_ERR {err}"));
+                set_pairing_hint(app, &err);
+            }
+        }
+    }
+    false
+}
+
+/// Begin a QR pairing session. The PC stays quiet (no automatic RFCOMM dial,
+/// no PC BLE beacon) while the modal is open; it only watches for the phone's
+/// pairing request and then drives the Windows system pairing prompt.
+///
+/// Returns false only when the round was cancelled/replaced before its worker
+/// could start. The previous round's worker is cancelled and joined before the
+/// new worker can touch discovery or scan state.
+pub fn begin_pairing_session(app: &AppHandle) -> bool {
+    let _op = lock_pairing_op();
+    let generation = {
+        let mut control = lock_pairing();
+        let generation = control.begin();
+        bt().pairing_done.store(false, Ordering::SeqCst);
+        bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+        bt().pairing_ble_addr.store(0, Ordering::SeqCst);
+        *lock_pairing_stage() = "waiting_scan".to_string();
+        *bt().pairing_hint.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *bt().last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        generation
+    };
+    bt().pairing_idle_suppressed.store(false, Ordering::SeqCst);
+    bt().retry_generation.fetch_add(1, Ordering::SeqCst);
+    *bt().next_attempt.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    bt_log(&format!("PAIRING_SESSION_START gen={generation}"));
+    let previous = lock_pairing_worker().take();
+    if previous.is_some() {
+        // A previous worker is still unwinding: stop any scan it owned before
+        // joining it, so it cannot restart the watcher on its way out.
+        stop_watcher_with_timeout(Some(Duration::from_millis(400)));
+        if let Some(worker) = previous {
+            let _ = worker.join();
+        }
+    }
+    if !pairing_session_live(generation) {
+        return false;
+    }
+    let handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("airloom-pair-{generation}"))
+        .spawn(move || {
+            init_rt();
+            if !pairing_session_live(generation) {
+                return;
+            }
+            ensure_idle_discovery(&handle);
+            if !pairing_session_live(generation) {
+                return;
+            }
+            run_pairing_session(handle, generation);
+        });
+    match spawned {
+        Ok(worker) => {
+            *lock_pairing_worker() = Some(worker);
+        }
+        Err(err) => {
+            bt_log(&format!("PAIRING_SESSION_SPAWN_ERR {err}"));
+            complete_pairing_session(
+                app,
+                generation,
+                Some("无法启动配对线程，请重试"),
+                true,
+                true,
+            );
+            return false;
+        }
+    }
+    emit_status(app);
+    true
+}
+
+/// Cancel an unfinished QR pairing session because the modal was closed.
+/// Waits for the worker's WinRT wait (60 ms polling) to observe cancellation and
+/// cancels the in-flight system operation; never leaves a scan running after
+/// the user closed the dialog. Returns true only if a live session was cancelled.
+pub fn cancel_pairing_session(app: &AppHandle) -> bool {
+    end_pairing_session(app, true)
+}
+
+/// Stops the current pairing worker before issuing a refreshed code. Unlike a
+/// modal cancel this deliberately keeps the core's failed-attempt budget, so
+/// automatic QR refresh cannot be used to reset brute-force throttling.
+pub fn suspend_pairing_session(app: &AppHandle) -> bool {
+    end_pairing_session(app, false)
+}
+
+fn end_pairing_session(app: &AppHandle, clear_core_pairing: bool) -> bool {
+    let _op = lock_pairing_op();
+    let had = {
+        let mut control = lock_pairing();
+        let had = control.cancel();
+        bt().pairing_done.store(false, Ordering::SeqCst);
+        bt().pairing_ble_addr.store(0, Ordering::SeqCst);
+        // The session is over; never leave the post-pairing attach override set.
+        // A bootstrap attempt that already started keeps its own connection.
+        bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+        *lock_pairing_stage() = String::new();
+        had
+    };
+    let worker = lock_pairing_worker().take();
+    if let Some(worker) = worker {
+        let _ = worker.join();
+    }
+    if had {
+        // Keep the unpaired PC quiet after an explicit cancel: the idle path
+        // must not immediately restart the watcher we are about to stop.
+        bt().pairing_idle_suppressed.store(true, Ordering::SeqCst);
+        stop_watcher_with_timeout(Some(Duration::from_millis(400)));
+    }
+    if clear_core_pairing {
+        if let Some(core) = app.state::<AppState>().core() {
+            core.cancel_pairing();
+        }
+    }
+    bt_log(if had {
+        "PAIRING_SESSION_CANCEL"
+    } else {
+        "PAIRING_SESSION_CANCEL_NOOP"
     });
+    emit_status(app);
+    had
+}
+
+fn run_pairing_session(app: AppHandle, generation: u64) {
+    let scan_deadline = Instant::now() + PAIRING_SCAN_TTL;
+    let mut ble_seen_at: Option<Instant> = None;
+    let mut peer: Option<airloom_core::NetworkPairPeer> = None;
+
+    while pairing_session_live(generation) {
+        if let Some(core) = app.state::<AppState>().core() {
+            if let Some(info) = core.network_pair_peer() {
+                peer = Some(info);
+                break;
+            }
+        }
+        if bt().pairing_ble_addr.load(Ordering::SeqCst) != 0 {
+            if ble_seen_at.is_none() {
+                ble_seen_at = Some(Instant::now());
+                if !set_pairing_stage_for(&app, generation, "exchanging") {
+                    return;
+                }
+            }
+            if ble_seen_at.is_some_and(|seen| seen.elapsed() >= PAIRING_MANUAL_GRACE) {
+                break;
+            }
+        }
+        if Instant::now() >= scan_deadline {
+            if complete_pairing_session(
+                &app,
+                generation,
+                Some("配对二维码已过期，请刷新后重试"),
+                true,
+                false,
+            ) {
+                ensure_idle_discovery(&app);
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !pairing_session_live(generation) {
+        return;
+    }
+
+    if peer.is_some() {
+        if !set_pairing_stage_for(&app, generation, "exchanging") {
+            return;
+        }
+        // App-level trust now exists. Close the QR dialog now instead of
+        // serializing the Windows Bluetooth prompt/connection behind it; this
+        // worker keeps the session live and completes the Bluetooth leg.
+        if !mark_pairing_ui_done_for(&app, generation) {
+            return;
+        }
+    }
+    // If the phone did not report a usable Bluetooth address, the matching
+    // pairing advertisement carries its BLE address. Give the user time to
+    // accept Android's Bluetooth permission prompt and start the pairing marker.
+    let address_deadline = Instant::now() + Duration::from_secs(30);
+    let known = app_pairing_candidates(&app);
+    let mut candidates = pairing_candidates(peer.as_ref(), &known);
+    while candidates.is_empty()
+        && pairing_session_live(generation)
+        && Instant::now() < address_deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+        if peer.is_none() {
+            if let Some(core) = app.state::<AppState>().core() {
+                if let Some(info) = core.network_pair_peer() {
+                    peer = Some(info);
+                }
+            }
+        }
+        candidates = pairing_candidates(peer.as_ref(), &known);
+    }
+    if !pairing_session_live(generation) {
+        return;
+    }
+
+    let mut os_paired = false;
+    if !candidates.is_empty() {
+        if !set_pairing_stage_for(&app, generation, "bluetooth") {
+            return;
+        }
+        let deadline = Instant::now() + PAIRING_TOTAL_TIMEOUT;
+        os_paired = pair_with_candidates(&app, &candidates, deadline, generation);
+    }
+    if !pairing_session_live(generation) {
+        return;
+    }
+
+    let app_paired = is_paired(&app);
+    if os_paired && !allow_pairing_attach_for(generation) {
+        return;
+    }
+    bt_log(&format!(
+        "PAIRING_RESULT app_paired={app_paired} os_paired={os_paired} have_peer={} candidates={}",
+        peer.is_some(),
+        candidates.len()
+    ));
+    if app_paired || os_paired {
+        let hint = if app_paired && !os_paired {
+            Some("应用已配对，蓝牙未完成系统配对")
+        } else {
+            None
+        };
+        // The QR path already wrote app trust in stage 1; a background
+        // success must release the one-time code that used to be cleared by
+        // closing the QR dialog. The manual-code path still needs its code
+        // for the RFCOMM bootstrap, so it is cleared later by `closeQr`.
+        // `complete_pairing_session` clears the core code only while the
+        // generation is still current, so a cancelled/old worker cannot clear
+        // the next round's freshly issued code.
+        if !complete_pairing_session(&app, generation, hint, true, peer.is_some()) {
+            return;
+        }
+        if os_paired {
+            // The RFCOMM attach path manages its own discovery state; let it
+            // dial first so a publisher cannot race the classic connection.
+            std::thread::spawn(move || attempt(&app));
+        } else {
+            ensure_idle_discovery(&app);
+        }
+    } else {
+        if !complete_pairing_session(
+            &app,
+            generation,
+            Some("蓝牙配对未完成，请在手机上重新发起配对"),
+            true,
+            peer.is_some(),
+        ) {
+            return;
+        }
+        ensure_idle_discovery(&app);
+    }
 }
 
 fn service_uuids(result: &windows::Devices::Bluetooth::Rfcomm::RfcommDeviceServicesResult) -> String {
@@ -632,6 +1332,14 @@ fn bt() -> &'static Bt {
         win32_cache_at: Mutex::new(None),
         win32_refreshing: AtomicBool::new(false),
         raw_sample_logged: AtomicBool::new(false),
+        pairing: Mutex::new(PairingControl::default()),
+        pairing_done: AtomicBool::new(false),
+        pairing_attach_allowed: AtomicBool::new(false),
+        pairing_ble_addr: AtomicU64::new(0),
+        pairing_stage: Mutex::new(String::new()),
+        pairing_op: Mutex::new(()),
+        pairing_worker: Mutex::new(None),
+        pairing_idle_suppressed: AtomicBool::new(false),
     })
 }
 
@@ -655,6 +1363,12 @@ pub struct BluetoothStatus {
     pub pairing_hint: Option<String>,
     /// Number of classic devices in the Win32 paired/remembered list.
     pub win32_paired: u32,
+    /// QR pairing session is open and the PC is staying quiet until the phone
+    /// initiates. `pairing_stage` is one of waiting_scan/exchanging/bluetooth/done.
+    pub pairing_active: bool,
+    /// Terminal state of the last QR pairing session; the modal closes on true.
+    pub pairing_done: bool,
+    pub pairing_stage: String,
 }
 
 fn set_error(message: impl Into<String>) {
@@ -683,9 +1397,10 @@ pub fn is_connected() -> bool {
 /// This machine's classic-bluetooth MAC (`AA:BB:CC:DD:EE:FF`), when an
 /// adapter exists. It rides inside the pairing QR so the scanning phone can
 /// `createBond()` straight at this machine, without discoverable mode.
-/// (Kept for the legacy v1 payload helpers; the v2 QR flow no longer embeds it.)
-#[allow(dead_code)]
 pub fn local_adapter_address() -> Option<String> {
+    // Tauri commands invoke this on arbitrary worker threads; make sure the
+    // WinRT apartment is initialized before touching BluetoothAdapter.
+    init_rt();
     let adapter = BluetoothAdapter::GetDefaultAsync()
         .ok()
         .and_then(|operation| operation.join().ok())?;
@@ -702,81 +1417,13 @@ pub fn local_adapter_address() -> Option<String> {
     Some(parts.join(":"))
 }
 
-/// Windows "这台电脑的名称" for Bluetooth (`HKLM\...\BTHPORT\Parameters\LocalName`,
-/// a UTF-16LE binary value). `None` when the value is absent or unreadable.
-fn windows_bluetooth_local_name() -> Option<String> {
-    use winreg::enums::HKEY_LOCAL_MACHINE;
-    use winreg::RegKey;
-    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey("SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters")
-        .ok()?;
-    let raw = key.get_raw_value("LocalName").ok()?;
-    let bytes = raw.bytes;
-    if bytes.len() < 2 {
-        return None;
-    }
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    let name: String = String::from_utf16_lossy(&units)
-        .trim_matches(|c: char| c == '\0' || c.is_whitespace())
-        .to_string();
-    if name.is_empty() || !name.chars().any(|c| c.is_alphanumeric()) {
-        None
-    } else {
-        Some(name)
-    }
-}
-
-/// Friendly name of this computer's Bluetooth radio: the Windows "这台电脑的名称"
-/// (BTHPORT LocalName), else the computer name, else the adapter device name.
-/// It is the `name` carried in the v2 pairing QR so the phone can show which
-/// computer it is pairing with.
-pub fn local_adapter_name() -> Option<String> {
-    if let Some(name) = windows_bluetooth_local_name() {
-        return Some(name);
-    }
-    if let Ok(computer) = std::env::var("COMPUTERNAME") {
-        let computer = computer.trim().to_string();
-        if !computer.is_empty() {
-            return Some(computer);
-        }
-    }
-    // windows 0.62's BluetoothAdapter exposes no `Name()` (that is
-    // Radio.Name and needs the Devices_Radios feature), so require a default
-    // adapter here and read its DeviceInformation name through the adapter
-    // selector. Callers fall back to the AirLoom device name when this is None.
-    BluetoothAdapter::GetDefaultAsync()
-        .ok()?
-        .join()
-        .ok()?;
-    let selector = BluetoothAdapter::GetDeviceSelector().ok()?;
-    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-        .ok()
-        .and_then(|operation| operation.join().ok())?;
-    for index in 0..devices.Size().unwrap_or(0) {
-        let Ok(info) = devices.GetAt(index) else {
-            continue;
-        };
-        let name = info
-            .Name()
-            .map(|name| name.to_string())
-            .unwrap_or_default();
-        let name = name.trim().to_string();
-        if !name.is_empty() {
-            return Some(name);
-        }
-    }
-    None
-}
-
 /// Start the watcher once at app/core startup without blocking the UI thread,
 /// and schedule one direct cold-start dial to the saved phone MAC (~1 s later)
 /// so reconnect does not depend solely on BLE advertisement reception.
 pub fn start(app: AppHandle) {
     *bt().app.lock().unwrap() = Some(app.clone());
     bt().shutting_down.store(false, Ordering::SeqCst);
+    bt().pairing_idle_suppressed.store(false, Ordering::SeqCst);
     bt_log("START");
     maybe_refresh_win32_cache_async(&app);
     let handle = app.clone();
@@ -786,6 +1433,8 @@ pub fn start(app: AppHandle) {
         if bt().shutting_down.load(Ordering::SeqCst)
             || bt().connected.load(Ordering::SeqCst)
             || bt().connecting.load(Ordering::SeqCst)
+            || pairing_session_active()
+            || !is_paired(&handle)
         {
             return;
         }
@@ -804,13 +1453,21 @@ pub fn start(app: AppHandle) {
 /// Called when `iroh` comes back online: the phone app is demonstrably running
 /// again, so clear any exhausted BT cooldown/retry count and trigger one dial.
 pub fn on_iroh_peer_online(app: &AppHandle) {
-    if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+    if bt().shutting_down.load(Ordering::SeqCst)
+        || is_connected()
+        || pairing_session_active()
+        || !is_paired(app)
+    {
         return;
     }
     let handle = app.clone();
     std::thread::spawn(move || {
         init_rt();
-        if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+        if bt().shutting_down.load(Ordering::SeqCst)
+            || is_connected()
+            || pairing_session_active()
+            || !is_paired(&handle)
+        {
             return;
         }
         if saved_phone_mac(&handle).is_none() && !refresh_win32_cache_sync(&handle) {
@@ -837,13 +1494,21 @@ pub fn on_iroh_peer_online(app: &AppHandle) {
 /// hardware scan or after cold start / serverSocket ready): reset BT cooldowns
 /// and dial the saved phone MAC immediately.
 pub fn on_bt_wake(app: &AppHandle) {
-    if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+    if bt().shutting_down.load(Ordering::SeqCst)
+        || is_connected()
+        || pairing_session_active()
+        || !is_paired(app)
+    {
         return;
     }
     let handle = app.clone();
     std::thread::spawn(move || {
         init_rt();
-        if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+        if bt().shutting_down.load(Ordering::SeqCst)
+            || is_connected()
+            || pairing_session_active()
+            || !is_paired(&handle)
+        {
             return;
         }
         if saved_phone_mac(&handle).is_none() && !refresh_win32_cache_sync(&handle) {
@@ -869,6 +1534,16 @@ pub fn on_bt_wake(app: &AppHandle) {
 /// Stop scanning/advertising and tear down the RFCOMM link (app shutdown).
 pub fn shutdown(app: &AppHandle) {
     let already_shutting_down = bt().shutting_down.swap(true, Ordering::SeqCst);
+    // Cancel any in-flight pairing round so its worker stops waiting/cancels
+    // the WinRT operation instead of holding shutdown behind a stale prompt.
+    {
+        let mut control = lock_pairing();
+        control.cancel();
+    }
+    bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+    bt().pairing_ble_addr.store(0, Ordering::SeqCst);
+    let pending_worker = lock_pairing_worker().take();
+    drop(pending_worker);
     bt().retry_generation.fetch_add(1, Ordering::SeqCst);
     *bt().next_attempt.lock().unwrap() = None;
     stop_watcher();
@@ -913,6 +1588,9 @@ pub fn status(app: &AppHandle) -> BluetoothStatus {
         last_error: bt().last_error.lock().unwrap().clone(),
         pairing_hint: bt().pairing_hint.lock().unwrap().clone(),
         win32_paired: bt().win32_paired_cached.load(Ordering::Relaxed) as u32,
+        pairing_active: pairing_session_active(),
+        pairing_done: bt().pairing_done.load(Ordering::SeqCst),
+        pairing_stage: bt().pairing_stage.lock().unwrap().clone(),
     }
 }
 
@@ -1010,8 +1688,8 @@ pub fn maybe_notice(app: &AppHandle) {
 }
 
 /// Card-click connect: dial the bonded phone over RFCOMM right away.
-/// When the phone is not system-paired yet, start the Windows pairing flow
-/// instead (the dial itself would only fail with "not paired").
+/// Pairing is driven from the phone only; while no app trust exists, point the
+/// user to the QR dialog instead of trying to dial by itself.
 pub fn connect_now(app: &AppHandle) {
     bt().shutting_down.store(false, Ordering::SeqCst);
     bt().attempts.store(0, Ordering::SeqCst);
@@ -1019,6 +1697,16 @@ pub fn connect_now(app: &AppHandle) {
     *bt().next_attempt.lock().unwrap() = None;
     *bt().last_failure.lock().unwrap() = None;
     clear_error();
+    if pairing_session_active() && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        set_pairing_hint(app, "正在配对，请稍候…");
+        emit_status(app);
+        return;
+    }
+    if !is_paired(app) && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        set_pairing_hint(app, "请先在手机上扫描电脑的配对二维码");
+        emit_status(app);
+        return;
+    }
     set_pairing_hint(app, "正在通过蓝牙连接手机…");
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -1026,7 +1714,7 @@ pub fn connect_now(app: &AppHandle) {
         bt_log("MANUAL_OR_CAPSULE_CONNECT");
         if saved_phone_mac(&handle).is_none() && !refresh_win32_cache_sync(&handle) {
             *bt().last_error.lock().unwrap() = Some(
-                "手机尚未完成系统配对：请先在 Windows 设置 → 蓝牙和其他设备 → 添加设备 中配对手机（两端都点「配对/允许」），再点「手动直连蓝牙」".to_string(),
+                "手机尚未完成蓝牙配对：请先在手机上扫描电脑的配对二维码并确认配对".to_string(),
             );
             bt_log("DIAL_SKIP not_system_paired");
             emit_status(&handle);
@@ -1044,6 +1732,16 @@ pub fn connect_now_blocking(app: &AppHandle) -> bool {
     bt().shutting_down.store(false, Ordering::SeqCst);
     if is_connected() {
         return true;
+    }
+    if pairing_session_active() && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        set_pairing_hint(app, "正在配对，请稍候…");
+        emit_status(app);
+        return false;
+    }
+    if !is_paired(app) && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        set_pairing_hint(app, "请先在手机上扫描电脑的配对二维码");
+        emit_status(app);
+        return false;
     }
     bt().attempts.store(0, Ordering::SeqCst);
     bt().retry_generation.fetch_add(1, Ordering::SeqCst);
@@ -1064,7 +1762,7 @@ pub fn connect_now_blocking(app: &AppHandle) -> bool {
     }
     if saved_phone_mac(app).is_none() && !refresh_win32_cache_sync(app) {
         *bt().last_error.lock().unwrap() = Some(
-            "手机尚未完成系统配对：请先在 Windows 设置 → 蓝牙和其他设备 → 添加设备 中配对手机（两端都点「配对/允许」），再点「手动直连蓝牙」".to_string(),
+            "手机尚未完成蓝牙配对：请先在手机上扫描电脑的配对二维码并确认配对".to_string(),
         );
         bt_log("DIAL_SKIP not_system_paired");
         emit_status(app);
@@ -1077,7 +1775,7 @@ pub fn connect_now_blocking(app: &AppHandle) -> bool {
 /// Triggered when the desktop window regains focus: if paired and Bluetooth is
 /// offline, refresh scanning and try one dial right away.
 pub fn on_window_focused(app: &AppHandle) {
-    if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+    if bt().shutting_down.load(Ordering::SeqCst) || is_connected() || pairing_session_active() {
         return;
     }
     let has_trusted = app
@@ -1091,7 +1789,10 @@ pub fn on_window_focused(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
         init_rt();
-        if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
+        if bt().shutting_down.load(Ordering::SeqCst)
+            || is_connected()
+            || pairing_session_active()
+        {
             return;
         }
         if bt().connecting.load(Ordering::SeqCst) {
@@ -1120,6 +1821,16 @@ pub fn manual_connect(app: &AppHandle) {
     *bt().last_failure.lock().unwrap() = None;
     bt().attempts.store(0, Ordering::SeqCst);
     clear_error();
+    if pairing_session_active() {
+        set_pairing_hint(app, "正在配对，请稍候…");
+        emit_status(app);
+        return;
+    }
+    if !is_paired(app) && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        set_pairing_hint(app, "请先在手机上扫描电脑的配对二维码");
+        emit_status(app);
+        return;
+    }
     set_pairing_hint(app, "手动直连：正在查找已配对手机并拨号…");
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -1129,12 +1840,49 @@ pub fn manual_connect(app: &AppHandle) {
     });
 }
 
+/// The user forgot the paired phone. Invalidate scheduled reconnect/dial work
+/// and the live RFCOMM socket as well as the core link, otherwise a pending
+/// retry can probe or reconnect using the just-removed peer data until restart.
+pub fn on_peer_forgotten(app: &AppHandle) {
+    bt().retry_generation.fetch_add(1, Ordering::SeqCst);
+    *bt().next_attempt.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    bt().attempts.store(0, Ordering::SeqCst);
+    bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+    bt().connection_generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(socket) = bt().socket.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = socket.Close();
+    }
+    *bt().tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    bt().connected.store(false, Ordering::SeqCst);
+    bt().connecting.store(false, Ordering::SeqCst);
+    if let Some(core) = app.state::<AppState>().core() {
+        core.bt_detach();
+    }
+    ensure_idle_discovery(app);
+    emit_status(app);
+}
+
 /// Core told us the link state changed.
 pub fn on_core_state(app: &AppHandle, connected: bool) {
-    bt().connected.store(connected, Ordering::SeqCst);
+    let was_connected = bt().connected.swap(connected, Ordering::SeqCst);
+    // 核心因心跳超时/写入失败主动 detach（而非本模块 end_connection 发起）时，
+    // 这里同步收尾本地 socket、写队列与重连调度，避免桌面停在假断开状态。
+    if !connected && was_connected {
+        let generation = bt().connection_generation.fetch_add(1, Ordering::SeqCst);
+        if let Some(socket) = bt().socket.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = socket.Close();
+        }
+        *bt().tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        bt_log(&format!("CORE_DETACH gen={generation}"));
+        crate::nearby::note("warn", "核心判定蓝牙链路失效，已断开并准备重连");
+        if !bt().shutting_down.load(Ordering::SeqCst) {
+            schedule_retry(app);
+            ensure_idle_discovery(app);
+        }
+    }
     let handle = app.clone();
     std::thread::spawn(move || {
-        if connected {
+        if connected && !pairing_session_active() {
             stop_watcher();
             stop_publisher();
         }
@@ -1155,9 +1903,22 @@ fn ensure_idle_discovery(app: &AppHandle) {
     if bt().shutting_down.load(Ordering::SeqCst) || is_connected() {
         return;
     }
+    if pairing_session_active() {
+        // The PC stays silent while the QR dialog is open: no beacon, no
+        // RFCOMM dial. It only watches for the phone's pairing marker so the
+        // Windows pairing prompt can target the right BLE address.
+        stop_publisher();
+        start_watcher(app);
+        return;
+    }
     if is_paired(app) {
         stop_watcher();
         start_publisher(app);
+    } else if bt().pairing_idle_suppressed.load(Ordering::SeqCst) {
+        // The user cancelled the pairing dialog: do not immediately restart
+        // the unpaired watcher (and recovery) behind the closed modal.
+        stop_watcher();
+        stop_publisher();
     } else {
         stop_publisher();
         start_watcher(app);
@@ -1483,6 +2244,15 @@ fn schedule_recovery(app: &AppHandle) {
         bt_log("RADIO_ON_RECOVERY");
         RECOVERY.store(false, Ordering::SeqCst);
         ensure_idle_discovery(&handle);
+        if pairing_session_active() {
+            return;
+        }
+        if !is_paired(&handle) {
+            // The one first-attach opportunity expired while the radio was off.
+            // Do not turn it into a permanent dial override for an untrusted PC.
+            bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
+            return;
+        }
         if !bt().connected.load(Ordering::SeqCst) {
             attempt(&handle);
         }
@@ -1535,6 +2305,32 @@ fn on_advertisement(app: &AppHandle, args: &BluetoothLEAdvertisementReceivedEven
         AD_KIND_TOKEN => core.nearby_token_matches(&token_hex),
         _ => false,
     };
+    if pairing_session_active() {
+        // During the QR session the PC only records the phone's BLE address
+        // for the Windows PairAsync prompt. It never dials or shows legacy
+        // Windows-settings guidance here.
+        if kind == AD_KIND_PAIRING && token_ok {
+            let address = args.BluetoothAddress().unwrap_or(0);
+            if address != 0 {
+                let control = lock_pairing();
+                if control.is_active() {
+                    let previous = bt().pairing_ble_addr.swap(address, Ordering::SeqCst);
+                    if previous != address {
+                        bt_log(&format!("PAIRING_BLE_ADDR {address:#x}"));
+                    }
+                }
+            }
+            promote_pairing_stage_from_waiting(app, "exchanging");
+        }
+        return;
+    }
+    if !is_paired(app) {
+        bt_log(&format!(
+            "ALRM_IGNORED_UNPAIRED_APP kind={kind:#04x} rssi={rssi} token={}",
+            &token_hex[..8]
+        ));
+        return;
+    }
     let known_phone = !core.trusted_peers().is_empty() || bonded_cached(app);
     let doorbell = match kind {
         AD_KIND_PAIRING => token_ok || core.pairing_pending() || known_phone,
@@ -1582,10 +2378,7 @@ fn on_advertisement(app: &AppHandle, args: &BluetoothLEAdvertisementReceivedEven
             // Do not gate on the bond cache: Windows sometimes reports no
             // bonded phone even though the OS pairing exists. Try to dial and
             // let the socket error tell the user if the OS bond is missing.
-            set_pairing_hint(
-                app,
-                "收到手机配对标记，正在通过蓝牙连接手机…（若一直失败，请先在 Windows 设置 → 蓝牙和其他设备 → 添加设备 中配对手机，两端的配对框都点「配对/允许」）",
-            );
+            set_pairing_hint(app, "收到手机配对标记，正在通过蓝牙连接手机…");
         }
     }
 
@@ -1688,6 +2481,14 @@ fn attempt(app: &AppHandle) {
     if bt().shutting_down.load(Ordering::SeqCst) || bt().connected.load(Ordering::SeqCst) {
         return;
     }
+    if pairing_session_active() && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        bt_log("DIAL_SKIP pairing_session");
+        return;
+    }
+    if !is_paired(app) && !bt().pairing_attach_allowed.load(Ordering::SeqCst) {
+        bt_log("DIAL_SKIP unpaired_quiet");
+        return;
+    }
     if !adapter_available() {
         stop_watcher();
         stop_publisher();
@@ -1715,10 +2516,14 @@ fn attempt(app: &AppHandle) {
     emit_status(app);
 
     match connect(app) {
-        Ok(socket) => {
+        Ok((socket, peer_hint)) => {
             stop_watcher();
             stop_publisher();
             bt().connected.store(true, Ordering::SeqCst);
+            // The first attached connection has completed bootstrap (or was an
+            // already trusted peer), so the pairing-time override is no longer
+            // needed; subsequent dials rely on app-level trust alone.
+            bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
             bt().attempts.store(0, Ordering::SeqCst);
             bt().retry_generation.fetch_add(1, Ordering::SeqCst);
             *bt().next_attempt.lock().unwrap() = None;
@@ -1729,7 +2534,40 @@ fn attempt(app: &AppHandle) {
             bt().last_rx_ms.store(now_epoch_ms(), Ordering::SeqCst);
             bt().ping_sent.store(false, Ordering::SeqCst);
             *bt().socket.lock().unwrap() = Some(socket.clone());
-            spawn_writer(app.clone(), socket.clone(), generation);
+            // Install the write queue before bt_attach: the core emits the
+            // Bluetooth data-tunnel Hello synchronously inside bt_attach, so
+            // an absent queue drops it and the tunnel handshake can never
+            // complete (every file send then waits forever at 0%). The writer
+            // thread starts only after the BtLink client hello is written
+            // directly, so wire ordering remains hello first, tunnel frames next.
+            let (tx, rx) = tokio_mpsc::unbounded_channel::<Vec<u8>>();
+            *bt().tx.lock().unwrap() = Some(tx);
+            let attached = (|| -> Result<(), String> {
+                let core = app
+                    .state::<AppState>()
+                    .core()
+                    .ok_or_else(|| "核心尚未就绪".to_string())?;
+                let initial = core
+                    .bt_attach(ATTACH_MTU, Some(peer_hint))
+                    .map_err(|err| format!("蓝牙握手失败：{err}"))?;
+                if !initial.is_empty() {
+                    write_stream(&socket, &initial)?;
+                }
+                Ok(())
+            })();
+            if let Err(err) = attached {
+                *bt().tx.lock().unwrap() = None;
+                *bt().socket.lock().unwrap() = None;
+                bt().connected.store(false, Ordering::SeqCst);
+                let _ = socket.Close();
+                if let Some(core) = app.state::<AppState>().core() {
+                    core.bt_detach();
+                }
+                drop(connecting_guard);
+                report_dial_failure(app, err);
+                return;
+            }
+            spawn_writer(app.clone(), socket.clone(), generation, rx);
             spawn_reader(app.clone(), socket, generation);
             spawn_keepalive(app.clone(), generation);
             if let Some(core) = app.state::<AppState>().core() {
@@ -1742,16 +2580,20 @@ fn attempt(app: &AppHandle) {
         }
         Err(err) => {
             drop(connecting_guard);
-            set_error(err.clone());
-            set_pairing_hint(app, &format!("蓝牙连接失败：{err}"));
-            bt_log(&format!("DIAL_FAIL err={err}"));
-            crate::nearby::note("warn", format!("蓝牙连接失败：{err}"));
-            *bt().last_failure.lock().unwrap() = Some(Instant::now());
-            schedule_retry(app);
-            ensure_idle_discovery(app);
-            emit_status(app);
+            report_dial_failure(app, err);
         }
     }
+}
+
+fn report_dial_failure(app: &AppHandle, err: String) {
+    set_error(err.clone());
+    set_pairing_hint(app, &format!("蓝牙连接失败：{err}"));
+    bt_log(&format!("DIAL_FAIL err={err}"));
+    crate::nearby::note("warn", format!("蓝牙连接失败：{err}"));
+    *bt().last_failure.lock().unwrap() = Some(Instant::now());
+    schedule_retry(app);
+    ensure_idle_discovery(app);
+    emit_status(app);
 }
 
 fn schedule_retry(app: &AppHandle) {
@@ -1765,6 +2607,9 @@ fn schedule_retry(app: &AppHandle) {
     let attempt_index = bt().attempts.fetch_add(1, Ordering::SeqCst);
     let Some(&secs) = BACKOFF_SECS.get(attempt_index) else {
         *bt().next_attempt.lock().unwrap() = None;
+        // Automatic first attach has given up. An incomplete bootstrap must not
+        // keep a stale "allowed" ticket that manual reconnect could reuse.
+        bt().pairing_attach_allowed.store(false, Ordering::SeqCst);
         set_pairing_hint(
             app,
             "蓝牙自动重连 3 次均失败，已转为待命监听（靠近手机或点击左上角可重连）",
@@ -1829,7 +2674,7 @@ fn dial_rfcomm_service(
             ));
             let _ = socket.Close();
             Err(format!(
-                "蓝牙连接失败（0x{:08X}）：{err}（若一直失败，请先在 Windows 设置 → 蓝牙和其他设备 中与手机完成系统配对）",
+                "蓝牙连接失败（0x{:08X}）：{err}（请确认手机端轻络正在运行并停在配对界面后重试）",
                 err.code().0 as u32
             ))
         }
@@ -1844,7 +2689,7 @@ fn dial_rfcomm_service(
     outcome
 }
 
-fn connect(app: &AppHandle) -> Result<StreamSocket, String> {
+fn connect(app: &AppHandle) -> Result<(StreamSocket, String), String> {
     let (mac, service, from_cache) = if let Some(mac) = saved_phone_mac(app) {
         let mac_text = format_mac(mac);
         bt_log(&format!("CONNECT_TARGET saved_mac={mac_text}"));
@@ -1852,7 +2697,7 @@ fn connect(app: &AppHandle) -> Result<StreamSocket, String> {
         let (service, from_cache) = find_service_on_address(mac)?.ok_or_else(|| {
             bt_log(&format!("CONNECT_NO_SERVICE saved_mac={mac_text}"));
             format!(
-                "在已配对手机的蓝牙地址 {mac_text} 上没有找到 AirLoom 服务：请确认手机端 AirLoom 正在运行并停在配对界面后重试"
+                "在已配对手机的蓝牙地址 {mac_text} 上没有找到轻络服务：请确认手机端轻络正在运行并停在配对界面后重试"
             )
         })?;
         (mac, service, from_cache)
@@ -1863,9 +2708,9 @@ fn connect(app: &AppHandle) -> Result<StreamSocket, String> {
             let sys_paired = system_paired(app);
             bt_log(&format!("CONNECT_NO_SERVICE system_paired={sys_paired}"));
             if sys_paired {
-                "Windows 里有已配对的手机，但没找到它的 AirLoom 蓝牙服务：请确认手机端 AirLoom 正在运行、蓝牙已开启并停在配对界面，然后点「手动直连蓝牙」重试".to_string()
+                "电脑里有已配对的手机，但没找到它的轻络蓝牙服务：请确认手机端轻络正在运行、蓝牙已开启并停在配对界面，然后重试".to_string()
             } else {
-                "Windows 系统蓝牙里还没有配对过手机：请先在 Windows 设置 → 蓝牙和其他设备 → 添加设备 中与手机完成系统配对（两端的配对框都点「配对/允许」），再重试".to_string()
+                "还没有找到已配对的手机：请先在手机上扫描电脑的配对二维码并确认配对，然后重试".to_string()
             }
         })?
     };
@@ -1909,31 +2754,39 @@ fn connect(app: &AppHandle) -> Result<StreamSocket, String> {
     // bootstrap and go straight to the normal attach path. A fresh pairing has
     // no trusted peer yet: verify the 6-digit code over the OS-encrypted
     // RFCOMM socket before attaching.
-    let peer_hint = match core.trusted_peers().first() {
-        Some(peer) => peer.node_id.clone(),
-        None => run_bootstrap(&core, &socket)?,
+    let mac_key = format_mac(mac);
+    // Prefer the phone that just completed THIS network pairing round. Picking
+    // the first trust entry could attach a freshly paired phone to a stale peer
+    // (or send the fresh pairing down the plaintext bootstrap path) when more
+    // than one old record exists on the PC.
+    let peer_hint = match core.network_pair_peer().map(|peer| peer.node_id) {
+        Some(node_id) => node_id,
+        None => match core.trusted_peers().first() {
+            Some(peer) => peer.node_id.clone(),
+            None => run_bootstrap(&core, &mac_key, &socket)?,
+        },
     };
     // Remember the real classic MAC for this phone so later reconnects dial it
     // directly, without depending on Windows' paired-device enumeration.
     if let Err(err) = core.set_trusted_bt_mac(&peer_hint, &format_mac(mac)) {
         crate::nearby::note("debug", format!("保存手机蓝牙地址失败：{err}"));
     }
-    let initial = core
-        .bt_attach(ATTACH_MTU, Some(peer_hint))
-        .map_err(|err| format!("蓝牙握手失败：{err}"))?;
-    if !initial.is_empty() {
-        write_stream(&socket, &initial)?;
-    }
-    Ok(socket)
+    Ok((socket, peer_hint))
 }
 
 /// Plaintext-inside-OS-encrypted-socket bootstrap for a fresh pairing.
 ///
-/// PC sends `4-byte big-endian length + core.bt_pair_request()` bytes, then
-/// reads `4-byte length + phone reply`, hands the reply to
-/// `core.bt_pair_accept()` (which verifies the 6-digit code and adds trust),
-/// and returns the phone's node id for the quick-connect peer hint.
-fn run_bootstrap(core: &airloom_core::AirLoomCore, socket: &StreamSocket) -> Result<String, String> {
+/// PC sends `4-byte big-endian length + core.bt_pair_request()` bytes. The
+/// request carries only a random challenge, never the pairing code. The phone
+/// proves knowledge of the code in its `Proof` reply; `core.bt_pair_accept()`
+/// verifies that proof and returns the phone's node id plus a host-proof
+/// `Confirm` frame. PC writes `Confirm` over the same socket and returns the
+/// phone's node id for the quick-connect peer hint.
+fn run_bootstrap(
+    core: &airloom_core::AirLoomCore,
+    peer_bt_addr: &str,
+    socket: &StreamSocket,
+) -> Result<String, String> {
     let request = core
         .bt_pair_request()
         .map_err(|err| format!("蓝牙配对握手准备失败：{err}"))?;
@@ -1959,16 +2812,25 @@ fn run_bootstrap(core: &airloom_core::AirLoomCore, socket: &StreamSocket) -> Res
         }
         let mut payload = vec![0u8; length];
         read_bootstrap_exact(&reader, &mut payload)?;
+        let (phone_id, confirm) = core
+            .bt_pair_accept(peer_bt_addr, &payload)
+            .map_err(|err| format!("蓝牙配对验证失败：{err}"))?;
+        if confirm.is_empty() || confirm.len() > BOOTSTRAP_MAX {
+            return Err("蓝牙配对确认数据无效".to_string());
+        }
+        let mut confirm_frame = Vec::with_capacity(4 + confirm.len());
+        confirm_frame.extend_from_slice(&(confirm.len() as u32).to_be_bytes());
+        confirm_frame.extend_from_slice(&confirm);
+        write_stream(socket, &confirm_frame)?;
         let _ = reader.DetachStream();
-        core.bt_pair_accept(&payload)
-            .map_err(|err| format!("蓝牙配对验证失败：{err}"))
+        Ok(phone_id)
     })();
     done.store(true, Ordering::SeqCst);
     let _ = watchdog.join();
     match outcome {
         Ok(node_id) => Ok(node_id),
         Err(_) if expired.load(Ordering::SeqCst) => {
-            Err("等待手机确认蓝牙配对超时（5 秒），请在电脑上重新显示配对码后重试".to_string())
+            Err("等待手机确认蓝牙配对超时（30 秒），请刷新配对码后重试".to_string())
         }
         Err(err) => Err(err),
     }
@@ -2258,9 +3120,12 @@ fn read_loop(app: &AppHandle, socket: &StreamSocket) -> Result<(), String> {
     }
 }
 
-fn spawn_writer(app: AppHandle, socket: StreamSocket, generation: u64) {
-    let (tx, mut rx) = tokio_mpsc::unbounded_channel::<Vec<u8>>();
-    *bt().tx.lock().unwrap() = Some(tx);
+fn spawn_writer(
+    app: AppHandle,
+    socket: StreamSocket,
+    generation: u64,
+    mut rx: tokio_mpsc::UnboundedReceiver<Vec<u8>>,
+) {
     std::thread::spawn(move || {
         init_rt();
         let result = (|| -> Result<(), String> {
@@ -2315,4 +3180,62 @@ fn end_connection(app: &AppHandle, generation: u64) {
         ensure_idle_discovery(app);
     }
     emit_status(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PairingControl;
+
+    #[test]
+    fn generations_are_unique_and_older_tokens_are_cancelled_on_begin() {
+        let mut control = PairingControl::default();
+        assert!(!control.is_active());
+        assert!(!control.is_live(0));
+        let first = control.begin();
+        let first_token = control.cancel_token();
+        assert_eq!(first, 1);
+        assert!(control.is_live(first));
+        assert!(control.is_active());
+        assert!(!first_token.load(std::sync::atomic::Ordering::SeqCst));
+
+        let second = control.begin();
+        let second_token = control.cancel_token();
+        assert_eq!(second, 2);
+        assert!(first_token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!second_token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!control.is_live(first));
+        assert!(control.is_live(second));
+        assert!(control.is_active());
+    }
+
+    #[test]
+    fn cancel_is_idempotent_and_stops_the_live_generation() {
+        let mut control = PairingControl::default();
+        assert!(!control.cancel(), "cancelling before any round is a no-op");
+        let generation = control.begin();
+        let token = control.cancel_token();
+        assert!(control.cancel());
+        assert!(token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!control.is_active());
+        assert!(!control.is_live(generation));
+        assert!(!control.cancel(), "a second cancel must report no active round");
+        assert!(!control.finish(generation), "a cancelled round cannot finish");
+    }
+
+    #[test]
+    fn stale_worker_cannot_finish_or_disturb_the_new_round() {
+        let mut control = PairingControl::default();
+        let old = control.begin();
+        let new = control.begin();
+        assert!(!control.finish(old));
+        assert!(control.is_live(new));
+        assert!(control.is_active());
+        assert!(control.finish(new));
+        assert!(!control.is_live(new));
+        assert!(!control.is_active());
+        assert!(!control.finish(new));
+        let fresh = control.begin();
+        assert_eq!(fresh, new + 1);
+        assert!(control.is_live(fresh));
+    }
 }

@@ -22,14 +22,29 @@ pub const PAYLOAD_PREFIX_V2: &str = "airloom://pair/v2/";
 /// Default lifetime of a one-time pairing code.
 pub const DEFAULT_CODE_TTL: Duration = Duration::from_secs(120);
 
-/// Domain separation for the BLE pairing marker derived from the 6-digit code.
-pub const PAIRING_MARKER_CONTEXT: &[u8] = b"AIRLOOM-PAIR-MARKER/1";
-/// Number of HMAC bytes advertised as the BLE pairing marker.
+/// Number of random bytes in the short-lived BLE pairing discovery marker.
+/// The marker is a high-entropy session identifier, never a keyed hash of the
+/// 6-digit code, so capturing an advertisement cannot enable offline guessing.
 pub const PAIRING_MARKER_BYTES: usize = 10;
-/// Rotation window of the pairing marker (30 seconds).
-pub const PAIRING_MARKER_WINDOW_MS: u64 = 30_000;
-/// Version tag carried by the encrypted-socket bootstrap frame.
-pub const BT_PAIR_VERSION: u8 = 1;
+/// Failed online pairing attempts allowed per issued code before it is destroyed.
+pub const MAX_PAIRING_FAILURES: u32 = 5;
+/// First backoff after an incorrect online pairing attempt.
+pub const PAIRING_BACKOFF_BASE_MS: u64 = 500;
+/// Upper bound of the exponential pairing-attempt backoff.
+pub const PAIRING_BACKOFF_MAX_MS: u64 = 30_000;
+/// The first aggregate failure is contained by that peer's own backoff only.
+/// The shared global backoff starts from the second aggregate failure, so one
+/// mistyped or stranger attempt cannot immediately delay the legitimate user.
+pub const PAIRING_GLOBAL_BACKOFF_GRACE_FAILURES: u32 = 1;
+/// How long a successfully consumed pairing round remains available for the
+/// short Bluetooth discovery follow-up. It is never accepted as a credential.
+pub const PAIRING_SESSION_TTL_MS: u64 = 120_000;
+/// Keep per-peer failure history bounded in memory; stale entries are pruned.
+const FAILURE_PEER_MEMORY_MS: u64 = 10 * 60 * 1000;
+const MAX_TRACKED_FAILURE_PEERS: usize = 256;
+/// Version tag carried by the bootstrap frame inside the bonded RFCOMM socket.
+/// Version 2 replaces code-derived BLE markers with random discovery markers.
+pub const BT_PAIR_VERSION: u8 = 2;
 
 /// Payload encoded into the pairing QR code.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -45,6 +60,8 @@ pub struct PairingPayload {
     /// Classic-bluetooth MAC of the pairing host (`AA:BB:CC:DD:EE:FF`), so a
     /// scanning phone can bond the near-field link without discovery.
     pub bt_mac: Option<String>,
+    /// Dedicated LAN TCP endpoints (`ip:port`) for the always-on LAN link.
+    pub lan_addrs: Vec<String>,
     pub generated_ms: u64,
 }
 
@@ -63,6 +80,7 @@ impl PairingPayload {
             relay_url,
             direct_addresses: Vec::new(),
             bt_mac: None,
+            lan_addrs: Vec::new(),
             generated_ms: now_ms(),
         }
     }
@@ -82,6 +100,12 @@ impl PairingPayload {
     /// Sets a custom relay URL carried in the QR payload.
     pub fn with_relay_url(mut self, relay_url: Option<String>) -> Self {
         self.relay_url = relay_url;
+        self
+    }
+
+    /// Carries the pairing host's dedicated LAN TCP endpoints.
+    pub fn with_lan_addrs(mut self, addrs: Vec<String>) -> Self {
+        self.lan_addrs = addrs;
         self
     }
 
@@ -107,6 +131,10 @@ impl PairingPayload {
             addr.parse::<std::net::SocketAddr>().map_err(|e| {
                 CoreError::InvalidPayload(format!("bad direct address {addr}: {e}"))
             })?;
+        }
+        for addr in &self.lan_addrs {
+            addr.parse::<std::net::SocketAddr>()
+                .map_err(|e| CoreError::InvalidPayload(format!("bad LAN address {addr}: {e}")))?;
         }
         if let Some(relay) = &self.relay_url {
             relay
@@ -149,38 +177,22 @@ fn normalize_device_name(name: &str) -> String {
     }
 }
 
-/// HMAC-SHA256(code, `PAIRING_MARKER_CONTEXT || window_start_ms`), first 10 bytes.
-pub fn pairing_marker(code: &str, window_start_ms: u64) -> [u8; PAIRING_MARKER_BYTES] {
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(code.as_bytes()).expect("HMAC accepts keys of any length");
-    mac.update(PAIRING_MARKER_CONTEXT);
-    mac.update(&window_start_ms.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
-    let mut marker = [0u8; PAIRING_MARKER_BYTES];
-    marker.copy_from_slice(&digest[..PAIRING_MARKER_BYTES]);
-    marker
-}
-
-/// Markers for the previous, current and next 30 s window.
-pub fn pairing_marker_candidates(code: &str, now_ms: u64) -> Vec<[u8; PAIRING_MARKER_BYTES]> {
-    let current = now_ms / PAIRING_MARKER_WINDOW_MS * PAIRING_MARKER_WINDOW_MS;
-    let previous = current.saturating_sub(PAIRING_MARKER_WINDOW_MS);
-    let next = current.saturating_add(PAIRING_MARKER_WINDOW_MS);
-    vec![
-        pairing_marker(code, previous),
-        pairing_marker(code, current),
-        pairing_marker(code, next),
-    ]
-}
-
-/// Constant-time check of a 10-byte BLE marker against the code's windows.
-pub fn pairing_marker_matches(code: &str, token: &[u8], now_ms: u64) -> bool {
-    if token.len() != PAIRING_MARKER_BYTES {
-        return false;
+/// Generates a fresh random BLE pairing marker. It is independent of the code:
+/// even a full advertisement capture leaves no offline-verifiable material.
+pub fn random_pairing_marker() -> [u8; PAIRING_MARKER_BYTES] {
+    loop {
+        let mut marker = [0u8; PAIRING_MARKER_BYTES];
+        rand::rng().fill_bytes(&mut marker);
+        if marker.iter().any(|b| *b != 0) {
+            return marker;
+        }
     }
-    pairing_marker_candidates(code, now_ms)
-        .iter()
-        .any(|candidate| constant_time_eq(candidate, token))
+}
+
+/// Structural check for a discovery marker. This deliberately does not prove
+/// knowledge of the pairing code; only the rate-limited online handshake does.
+pub fn valid_pairing_marker(token: &[u8]) -> bool {
+    token.len() == PAIRING_MARKER_BYTES && token.iter().any(|b| *b != 0)
 }
 
 /// v2 QR payload: the phone only needs the device name, code and expiry; the
@@ -272,12 +284,14 @@ impl PairingScan {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "t")]
 pub enum BtPairFrame {
+    /// PC -> phone: a fresh random challenge plus the PC's connection metadata.
+    /// The short code is deliberately absent and never crosses the socket.
     #[serde(rename = "bt_pair")]
     Request {
         #[serde(default)]
         v: u8,
         #[serde(default)]
-        code: String,
+        challenge: String,
         #[serde(default)]
         node_id: String,
         #[serde(default)]
@@ -286,13 +300,18 @@ pub enum BtPairFrame {
         relay_url: Option<String>,
         #[serde(default)]
         direct_addresses: Vec<String>,
+        #[serde(default)]
+        lan_addrs: Vec<String>,
     },
-    #[serde(rename = "bt_pair_ok")]
-    Ok {
+    /// Phone -> PC: proof that the phone knows the code for this challenge.
+    #[serde(rename = "bt_pair_proof")]
+    Proof {
         #[serde(default)]
         v: u8,
         #[serde(default)]
-        code: String,
+        challenge: String,
+        #[serde(default)]
+        proof: String,
         #[serde(default)]
         node_id: String,
         #[serde(default)]
@@ -301,7 +320,125 @@ pub enum BtPairFrame {
         relay_url: Option<String>,
         #[serde(default)]
         direct_addresses: Vec<String>,
+        #[serde(default)]
+        lan_addrs: Vec<String>,
     },
+    /// PC -> phone: host-role proof so the phone can authenticate the PC
+    /// before either side adds the other to its trust store.
+    #[serde(rename = "bt_pair_confirm")]
+    Confirm {
+        #[serde(default)]
+        v: u8,
+        #[serde(default)]
+        challenge: String,
+        #[serde(default)]
+        proof: String,
+        #[serde(default)]
+        node_id: String,
+        #[serde(default)]
+        device_name: String,
+        #[serde(default)]
+        relay_url: Option<String>,
+        #[serde(default)]
+        direct_addresses: Vec<String>,
+        #[serde(default)]
+        lan_addrs: Vec<String>,
+    },
+}
+
+/// Number of random bytes in a Bluetooth pairing challenge.
+pub const BT_PAIR_CHALLENGE_BYTES: usize = 32;
+/// Domain separator for the code-keyed Bluetooth proof.
+const BT_PAIR_PROOF_DOMAIN: &[u8] = b"airloom/bt-pair-proof/v2";
+pub const BT_PAIR_ROLE_HOST: &str = "host";
+pub const BT_PAIR_ROLE_PHONE: &str = "phone";
+
+/// Parse a 64-character lowercase hex challenge into 32 bytes.
+pub fn parse_bt_pair_challenge(challenge_hex: &str) -> Result<[u8; BT_PAIR_CHALLENGE_BYTES]> {
+    if challenge_hex.len() != BT_PAIR_CHALLENGE_BYTES * 2
+        || !challenge_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(CoreError::InvalidPayload(
+            "Bluetooth pairing challenge must be 64 lowercase hex characters".into(),
+        ));
+    }
+    let decoded = hex::decode(challenge_hex)
+        .map_err(|_| CoreError::InvalidPayload("invalid Bluetooth pairing challenge".into()))?;
+    let mut challenge = [0u8; BT_PAIR_CHALLENGE_BYTES];
+    challenge.copy_from_slice(&decoded);
+    Ok(challenge)
+}
+
+fn bt_pair_proof_bytes(
+    code: &str,
+    role: &str,
+    challenge: &[u8; BT_PAIR_CHALLENGE_BYTES],
+    host_id: &str,
+    phone_id: &str,
+) -> Result<[u8; 32]> {
+    if !is_six_digit_code(code) || !matches!(role, BT_PAIR_ROLE_HOST | BT_PAIR_ROLE_PHONE) {
+        return Err(CoreError::InvalidPayload(
+            "invalid Bluetooth pairing proof inputs".into(),
+        ));
+    }
+    let mut mac = Hmac::<Sha256>::new_from_slice(code.as_bytes())
+        .map_err(|_| CoreError::InvalidPayload("invalid Bluetooth pairing proof key".into()))?;
+    // Length-delimited fields make the role, challenge and both endpoint ids
+    // unambiguous even if an id ever contains separator-like characters.
+    mac.update(BT_PAIR_PROOF_DOMAIN);
+    for field in [
+        role.as_bytes(),
+        challenge.as_slice(),
+        host_id.as_bytes(),
+        phone_id.as_bytes(),
+    ] {
+        mac.update(&(field.len() as u32).to_be_bytes());
+        mac.update(field);
+    }
+    let tag = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&tag);
+    Ok(out)
+}
+
+/// HMAC-SHA256 over the domain-separated role, challenge and both canonical
+/// node ids, keyed by the six-digit code. `host_id` and `phone_id` must be the
+/// canonical parsed endpoint id strings from the caller.
+pub fn bt_pair_proof_hex(
+    code: &str,
+    role: &str,
+    challenge_hex: &str,
+    host_id: &str,
+    phone_id: &str,
+) -> Result<String> {
+    let challenge = parse_bt_pair_challenge(challenge_hex)?;
+    let proof = bt_pair_proof_bytes(code, role, &challenge, host_id, phone_id)?;
+    Ok(hex::encode(proof))
+}
+
+/// Constant-time verification of a lowercase hex proof. Any malformed input is
+/// simply a non-match; the caller records it in the pairing failure limiter.
+pub fn verify_bt_pair_proof(
+    code: &str,
+    role: &str,
+    challenge_hex: &str,
+    host_id: &str,
+    phone_id: &str,
+    proof_hex: &str,
+) -> bool {
+    if proof_hex.len() != 64
+        || !proof_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return false;
+    }
+    match bt_pair_proof_hex(code, role, challenge_hex, host_id, phone_id) {
+        Ok(expected) => constant_time_eq(proof_hex.as_bytes(), expected.as_bytes()),
+        Err(_) => false,
+    }
 }
 
 impl BtPairFrame {
@@ -327,13 +464,201 @@ fn random_code() -> String {
 
 struct PendingCode {
     code: String,
+    /// Random discovery marker for this round (advertised by the phone side).
+    marker: [u8; PAIRING_MARKER_BYTES],
     expires_ms: u64,
 }
 
-/// Holds at most one live one-time pairing code.
+/// Outcome of one online pairing-code verification attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingVerdict {
+    /// Correct code: the pending code is consumed and the short discovery
+    /// session starts its TTL countdown.
+    Accepted,
+    /// Wrong code. `destroyed` is true when this failure hit the limit and
+    /// invalidated the pending code; `retry_after_ms` is the backoff that was
+    /// recorded for both the peer and globally.
+    Invalid {
+        destroyed: bool,
+        retry_after_ms: u64,
+    },
+    /// A previous failure's per-peer or global backoff has not elapsed. This
+    /// attempt was rejected without checking the code or extending the lock.
+    Backoff { retry_after_ms: u64 },
+    /// The pending code's TTL elapsed and it has been cleared.
+    Expired,
+    /// No live pairing code exists (never issued, already consumed, or destroyed
+    /// by repeated failures).
+    NoPending,
+}
+
+impl PairingVerdict {
+    pub fn is_accepted(self) -> bool {
+        matches!(self, Self::Accepted)
+    }
+}
+
+#[derive(Default)]
+struct FailureWindow {
+    failures: u32,
+    blocked_until_ms: u64,
+    last_failure_ms: u64,
+}
+
+impl FailureWindow {
+    fn backoff_ms(failures: u32) -> u64 {
+        if failures == 0 {
+            return 0;
+        }
+        let shift = failures.saturating_sub(1).min(20);
+        PAIRING_BACKOFF_BASE_MS
+            .saturating_mul(1u64 << shift)
+            .min(PAIRING_BACKOFF_MAX_MS)
+    }
+
+    fn record_failure(&mut self, now: u64, grace_failures: u32) -> u64 {
+        self.failures = self.failures.saturating_add(1);
+        let delay = if self.failures > grace_failures {
+            Self::backoff_ms(self.failures)
+        } else {
+            0
+        };
+        self.blocked_until_ms = now.saturating_add(delay);
+        self.last_failure_ms = now;
+        delay
+    }
+
+    fn retry_after_ms(&self, now: u64) -> u64 {
+        if self.failures == 0 {
+            return 0;
+        }
+        self.blocked_until_ms.saturating_sub(now)
+    }
+}
+
+/// Consecutive-failure guard shared by every online code-verification entry
+/// (iroh handshake, PC RFCOMM accept, phone RFCOMM answer). The global window
+/// stops a distributed attacker from rotating identities; the per-peer window
+/// additionally slows one peer even while other peers remain under the limit.
+#[derive(Default)]
+struct AttemptLimiter {
+    global: FailureWindow,
+    peers: BTreeMap<String, FailureWindow>,
+}
+
+impl AttemptLimiter {
+    fn retry_after_ms(&self, peer: &str, now: u64) -> u64 {
+        let global = self.global.retry_after_ms(now);
+        let peer = self
+            .peers
+            .get(peer)
+            .map(|window| window.retry_after_ms(now))
+            .unwrap_or(0);
+        global.max(peer)
+    }
+
+    fn record_failure(&mut self, peer: &str, now: u64) -> (bool, u64) {
+        self.peers.retain(|_, window| {
+            window.failures > 0
+                && now.saturating_sub(window.last_failure_ms) < FAILURE_PEER_MEMORY_MS
+        });
+        let global_delay = self
+            .global
+            .record_failure(now, PAIRING_GLOBAL_BACKOFF_GRACE_FAILURES);
+        if !self.peers.contains_key(peer) && self.peers.len() >= MAX_TRACKED_FAILURE_PEERS {
+            if let Some(oldest) = self
+                .peers
+                .iter()
+                .min_by_key(|(_, window)| window.last_failure_ms)
+                .map(|(key, _)| key.clone())
+            {
+                self.peers.remove(&oldest);
+            }
+        }
+        let peer = self.peers.entry(peer.to_string()).or_default();
+        let peer_delay = peer.record_failure(now, 0);
+        let destroyed =
+            self.global.failures >= MAX_PAIRING_FAILURES || peer.failures >= MAX_PAIRING_FAILURES;
+        (destroyed, global_delay.max(peer_delay))
+    }
+
+    fn record_success(&mut self) {
+        self.global = FailureWindow::default();
+        self.peers.clear();
+    }
+
+    fn reset(&mut self) {
+        self.global = FailureWindow::default();
+        self.peers.clear();
+    }
+}
+
+/// Hash unexpectedly long/untrusted peer identifiers so the bound map cannot be
+/// filled with huge keys. Normal peer keys are NodeId strings or BT addresses.
+fn normalize_peer_key(peer: &str) -> String {
+    let trimmed = peer.trim();
+    if trimmed.is_empty() {
+        return "unknown".into();
+    }
+    if trimmed.len() > 128 {
+        let digest = Sha256::digest(trimmed.as_bytes());
+        format!("h:{}", hex::encode(&digest[..16]))
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
+}
+
+#[derive(Default)]
+struct PairingState {
+    pending: Option<PendingCode>,
+    /// Expiry of the post-success discovery window. It carries no code and can
+    /// never authorize a handshake; only `pending` is a credential.
+    session_expires_ms: Option<u64>,
+    limiter: AttemptLimiter,
+}
+
+impl PairingState {
+    /// Clears an expired pending code and its failure history. Returns false if
+    /// the pending code is still live or absent.
+    fn expire_pending_if_needed(&mut self, now: u64) -> bool {
+        let expired = self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.expires_ms <= now);
+        if expired {
+            self.pending = None;
+            self.limiter.reset();
+        }
+        expired
+    }
+
+    fn has_live_marker_window(&mut self, now: u64) -> bool {
+        self.expire_pending_if_needed(now);
+        if self.pending.is_some() {
+            return true;
+        }
+        match self.session_expires_ms {
+            Some(expiry) if now < expiry => true,
+            Some(_) => {
+                self.session_expires_ms = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+/// Holds at most one live one-time pairing code and enforces online throttling.
+///
+/// Every successful verification consumes the pending code and starts a short
+/// discovery window (TTL-bounded) so the PC can still accept the phone's random
+/// BLE pairing marker while the OS `PairAsync` prompt is open. The marker no
+/// longer depends on the code and the session can never authorize a handshake.
+/// The same state machine is used in reverse on the phone for the PC's RFCOMM
+/// `bt_pair` code check.
 #[derive(Default)]
 pub struct PairingManager {
-    pending: Mutex<Option<PendingCode>>,
+    state: Mutex<PairingState>,
 }
 
 impl PairingManager {
@@ -341,52 +666,195 @@ impl PairingManager {
         Self::default()
     }
 
-    /// Issues (and replaces) the current one-time code.
+    /// Issues (and replaces) the current one-time code. Failure counters and
+    /// backoff survive reissue so refreshing a code cannot reset an attacker's
+    /// budget; `clear`/`clear_session` are the explicit cancel paths.
     pub fn issue(&self, ttl: Duration) -> String {
+        let now = now_ms();
         let code = random_code();
-        let expires_ms = now_ms().saturating_add(ttl.as_millis() as u64);
-        *self.lock() = Some(PendingCode {
+        let mut state = self.lock();
+        state.expire_pending_if_needed(now);
+        state.pending = Some(PendingCode {
             code: code.clone(),
-            expires_ms,
+            marker: random_pairing_marker(),
+            expires_ms: now.saturating_add(ttl.as_millis() as u64),
         });
+        state.session_expires_ms = None;
         code
+    }
+
+    /// Phone side: installs the 6-digit code scanned/typed by the user and
+    /// generates an independent random BLE discovery marker for this round.
+    pub fn set_code(&self, code: &str, ttl: Duration) -> Result<()> {
+        let code = code.trim();
+        if !is_six_digit_code(code) {
+            return Err(CoreError::InvalidPayload(
+                "pairing code must be exactly 6 digits".into(),
+            ));
+        }
+        let now = now_ms();
+        let mut state = self.lock();
+        state.expire_pending_if_needed(now);
+        state.pending = Some(PendingCode {
+            code: code.to_string(),
+            marker: random_pairing_marker(),
+            expires_ms: now.saturating_add(ttl.as_millis() as u64),
+        });
+        state.session_expires_ms = None;
+        Ok(())
     }
 
     /// Returns the live code without consuming it, if not expired.
     pub fn current(&self) -> Option<String> {
-        let guard = self.lock();
-        guard
-            .as_ref()
-            .filter(|p| p.expires_ms > now_ms())
-            .map(|p| p.code.clone())
+        self.current_at(now_ms())
     }
 
-    /// Expiry (unix ms) of the pending code, even after it has expired.
+    fn current_at(&self, now: u64) -> Option<String> {
+        let mut state = self.lock();
+        state.expire_pending_if_needed(now);
+        state.pending.as_ref().map(|p| p.code.clone())
+    }
+
+    /// Expiry (unix ms) of a live pending code.
     pub fn expires_ms(&self) -> Option<u64> {
-        self.lock().as_ref().map(|p| p.expires_ms)
+        let mut state = self.lock();
+        state.expire_pending_if_needed(now_ms());
+        state.pending.as_ref().map(|p| p.expires_ms)
     }
 
-    /// Validates a dialer-supplied code; a successful check consumes it.
-    pub fn validate_and_consume(&self, code: &str) -> bool {
-        let mut guard = self.lock();
-        let valid = guard
-            .as_ref()
-            .map(|p| {
-                p.expires_ms > now_ms() && constant_time_eq(p.code.as_bytes(), code.as_bytes())
-            })
-            .unwrap_or(false);
-        if valid {
-            *guard = None;
+    /// Phone side: the random discovery marker for the live round, if any.
+    pub fn marker(&self) -> Option<Vec<u8>> {
+        let now = now_ms();
+        let mut state = self.lock();
+        state.expire_pending_if_needed(now);
+        state.pending.as_ref().map(|p| p.marker.to_vec())
+    }
+
+    /// Verifies a code for `peer`, consuming it on success. A mismatch records
+    /// both per-peer and global failure windows and returns the backoff; hitting
+    /// `MAX_PAIRING_FAILURES` destroys the pending code immediately.
+    pub fn validate_and_consume_for(&self, peer: &str, code: &str) -> PairingVerdict {
+        self.validate_and_consume_at(normalize_peer_key(peer).as_str(), code, now_ms())
+    }
+
+    /// Verifies a challenge-bound proof against the pending code without ever
+    /// revealing the code to the caller's protocol layer. The verifier runs
+    /// under the same peer/global limiter as the code path: a false result
+    /// consumes an attempt (and destroys the pending code at the limit), while
+    /// only an accepted proof consumes the pending code and clears backoff.
+    pub fn validate_proof_for<F>(&self, peer: &str, verify: F) -> PairingVerdict
+    where
+        F: FnOnce(&str) -> bool,
+    {
+        self.validate_proof_at(peer, now_ms(), verify)
+    }
+
+    fn validate_proof_at<F>(&self, peer: &str, now: u64, verify: F) -> PairingVerdict
+    where
+        F: FnOnce(&str) -> bool,
+    {
+        let mut state = self.lock();
+        let Some(pending) = state.pending.as_ref() else {
+            return PairingVerdict::NoPending;
+        };
+        if pending.expires_ms <= now {
+            state.pending = None;
+            state.limiter.reset();
+            return PairingVerdict::Expired;
         }
-        valid
+        let normalized_peer = normalize_peer_key(peer);
+        let retry_after_ms = state.limiter.retry_after_ms(&normalized_peer, now);
+        if retry_after_ms > 0 {
+            return PairingVerdict::Backoff { retry_after_ms };
+        }
+        if verify(pending.code.as_str()) {
+            state.pending = None;
+            state.session_expires_ms = Some(now.saturating_add(PAIRING_SESSION_TTL_MS));
+            state.limiter.record_success();
+            return PairingVerdict::Accepted;
+        }
+        let (destroyed, retry_after_ms) = state.limiter.record_failure(&normalized_peer, now);
+        if destroyed {
+            state.pending = None;
+        }
+        PairingVerdict::Invalid {
+            destroyed,
+            retry_after_ms,
+        }
     }
 
+    fn validate_and_consume_at(&self, peer: &str, code: &str, now: u64) -> PairingVerdict {
+        let mut state = self.lock();
+        let Some(pending) = state.pending.as_ref() else {
+            return PairingVerdict::NoPending;
+        };
+        if pending.expires_ms <= now {
+            state.pending = None;
+            state.limiter.reset();
+            return PairingVerdict::Expired;
+        }
+        let retry_after_ms = state.limiter.retry_after_ms(peer, now);
+        if retry_after_ms > 0 {
+            return PairingVerdict::Backoff { retry_after_ms };
+        }
+        let valid = constant_time_eq(pending.code.as_bytes(), code.as_bytes());
+        if valid {
+            state.pending = None;
+            state.session_expires_ms = Some(now.saturating_add(PAIRING_SESSION_TTL_MS));
+            state.limiter.record_success();
+            return PairingVerdict::Accepted;
+        }
+        let (destroyed, retry_after_ms) = state.limiter.record_failure(peer, now);
+        if destroyed {
+            state.pending = None;
+        }
+        PairingVerdict::Invalid {
+            destroyed,
+            retry_after_ms,
+        }
+    }
+
+    /// PC side: accepts a structurally valid random marker only while a pairing
+    /// round is live (pending code, or the TTL-bounded discovery window after a
+    /// successful code). The marker is a doorbell, never an authentication proof.
+    pub fn marker_matches(&self, token: &[u8]) -> bool {
+        valid_pairing_marker(token) && self.has_live_marker_window()
+    }
+
+    fn has_live_marker_window(&self) -> bool {
+        self.lock().has_live_marker_window(now_ms())
+    }
+
+    /// Starts the short discovery window after a successful pairing whose code
+    /// was consumed by a path outside this manager (kept for state restoration).
+    pub fn session_active(&self) -> bool {
+        let now = now_ms();
+        let mut state = self.lock();
+        match state.session_expires_ms {
+            Some(expiry) if now < expiry => true,
+            Some(_) => {
+                state.session_expires_ms = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Stops retaining the discovery window once pairing finishes.
+    pub fn clear_session(&self) {
+        self.lock().session_expires_ms = None;
+    }
+
+    /// Cancels the round and resets rate-limit state (explicit local cancel).
     pub fn clear(&self) {
-        *self.lock() = None;
+        let mut state = self.lock();
+        state.pending = None;
+        state.session_expires_ms = None;
+        state.limiter.reset();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<PendingCode>> {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, PairingState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -420,6 +888,24 @@ pub struct TrustedPeer {
     /// Last known home relay URL for this peer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_relay: Option<String>,
+    /// Last known dedicated LAN TCP endpoints (`ip:port`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lan_addrs: Vec<String>,
+}
+
+/// Transient result of stage-1 network pairing: the PC has accepted the phone's
+/// code and learned the Bluetooth identity it should hand to the OS pairing
+/// prompt. It is intentionally not persisted.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct NetworkPairPeer {
+    pub node_id: String,
+    pub device_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bt_mac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ble_id: Option<String>,
+    pub paired_ms: u64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -515,13 +1001,20 @@ impl TrustStore {
             let peer = TrustedPeer {
                 node_id: key.clone(),
                 device_name: name,
-                paired_ms: existing.as_ref().map(|p| p.paired_ms).unwrap_or_else(now_ms),
+                paired_ms: existing
+                    .as_ref()
+                    .map(|p| p.paired_ms)
+                    .unwrap_or_else(now_ms),
                 bt_mac: existing.as_ref().and_then(|p| p.bt_mac.clone()),
                 last_addrs: existing
                     .as_ref()
                     .map(|p| p.last_addrs.clone())
                     .unwrap_or_default(),
-                last_relay: existing.and_then(|p| p.last_relay),
+                last_relay: existing.as_ref().and_then(|p| p.last_relay.clone()),
+                lan_addrs: existing
+                    .as_ref()
+                    .map(|p| p.lan_addrs.clone())
+                    .unwrap_or_default(),
             };
             peers.insert(key, peer.clone());
             peer
@@ -564,11 +1057,11 @@ impl TrustStore {
         let clean_addrs: Vec<String> = addrs
             .into_iter()
             .map(|a| a.trim().to_string())
-            .filter(|a| !a.is_empty())
+            .filter(|a| a.parse::<std::net::SocketAddr>().is_ok())
             .collect();
         let clean_relay = relay
             .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty());
+            .filter(|r| r.parse::<iroh::RelayUrl>().is_ok());
         if clean_addrs.is_empty() && clean_relay.is_none() {
             return false;
         }
@@ -587,6 +1080,35 @@ impl TrustStore {
                 updated = true;
             }
             updated
+        };
+        if changed {
+            let _ = self.persist();
+        }
+        true
+    }
+
+    /// Stores the dedicated LAN TCP endpoints of a trusted peer.
+    pub fn set_lan_addrs(&self, node_id: &EndpointId, addrs: Vec<String>) -> bool {
+        let key = node_id.to_string();
+        let clean: Vec<String> = addrs
+            .into_iter()
+            .map(|a| a.trim().to_string())
+            .filter(|a| a.parse::<std::net::SocketAddr>().is_ok())
+            .collect();
+        if clean.is_empty() {
+            return false;
+        }
+        let changed = {
+            let mut peers = self.lock();
+            let Some(peer) = peers.get_mut(&key) else {
+                return false;
+            };
+            if peer.lan_addrs == clean {
+                false
+            } else {
+                peer.lan_addrs = clean;
+                true
+            }
         };
         if changed {
             let _ = self.persist();
@@ -622,6 +1144,17 @@ impl TrustStore {
     /// Removes every trusted peer (used by "forget all devices").
     pub fn clear(&self) -> Result<()> {
         self.lock().clear();
+        self.persist()
+    }
+
+    /// Drops every peer except `node_id`. A fresh successful pairing uses this
+    /// to replace stale trust data instead of keeping old key/material caches.
+    pub fn retain_only(&self, node_id: &EndpointId) -> Result<()> {
+        {
+            let key = node_id.to_string();
+            let mut peers = self.lock();
+            peers.retain(|id, _| id == &key);
+        }
         self.persist()
     }
 
@@ -710,13 +1243,27 @@ mod tests {
         assert!(PairingPayload::decode("garbage!!").is_err());
     }
 
+    fn other_code(code: &str) -> &'static str {
+        if code == "000000" {
+            "111111"
+        } else {
+            "000000"
+        }
+    }
+
     #[test]
     fn one_time_code_consumed_once() {
         let manager = PairingManager::new();
         let code = manager.issue(Duration::from_secs(60));
         assert_eq!(manager.current().as_deref(), Some(code.as_str()));
-        assert!(manager.validate_and_consume(&code));
-        assert!(!manager.validate_and_consume(&code));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &code),
+            PairingVerdict::Accepted
+        );
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &code),
+            PairingVerdict::NoPending
+        );
         assert!(manager.current().is_none());
     }
 
@@ -725,15 +1272,249 @@ mod tests {
         let manager = PairingManager::new();
         let code = manager.issue(Duration::from_millis(0));
         assert!(manager.current().is_none());
-        assert!(!manager.validate_and_consume(&code));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &code),
+            PairingVerdict::NoPending
+        );
+        let code = manager.issue(Duration::from_millis(0));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &code),
+            PairingVerdict::Expired
+        );
     }
 
     #[test]
-    fn wrong_code_does_not_consume() {
+    fn wrong_code_does_not_consume_and_global_backoff_blocks_then_resets() {
         let manager = PairingManager::new();
         let code = manager.issue(Duration::from_secs(60));
-        assert!(!manager.validate_and_consume("000000"));
-        assert!(manager.validate_and_consume(&code));
+        let now = now_ms();
+        let verdict = manager.validate_and_consume_at("phone-a", other_code(&code), now);
+        assert_eq!(
+            verdict,
+            PairingVerdict::Invalid {
+                destroyed: false,
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS,
+            }
+        );
+        assert_eq!(manager.current().as_deref(), Some(code.as_str()));
+        // The offending peer is rejected before its code is even checked.
+        assert_eq!(
+            manager.validate_and_consume_at("phone-a", &code, now + PAIRING_BACKOFF_BASE_MS - 1),
+            PairingVerdict::Backoff { retry_after_ms: 1 }
+        );
+        // One bad attempt from one peer must not delay an unrelated peer's
+        // correct code: only that peer is in backoff until the aggregate
+        // failure budget builds up. Success consumes the code and resets both
+        // failure windows.
+        assert_eq!(
+            manager.validate_and_consume_at("phone-b", &code, now + 1),
+            PairingVerdict::Accepted
+        );
+        let next = manager.issue(Duration::from_secs(60));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &next),
+            PairingVerdict::Accepted
+        );
+    }
+
+    #[test]
+    fn aggregate_failures_enter_global_backoff_but_do_not_bypass_per_peer_throttle() {
+        let manager = PairingManager::new();
+        let code = manager.issue(Duration::from_secs(60));
+        let now = now_ms();
+        let wrong = other_code(&code);
+        assert_eq!(
+            manager.validate_and_consume_at("peer-a", wrong, now),
+            PairingVerdict::Invalid {
+                destroyed: false,
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS,
+            }
+        );
+        assert_eq!(
+            manager.validate_and_consume_at("peer-b", wrong, now + 1),
+            PairingVerdict::Invalid {
+                destroyed: false,
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS * 2,
+            }
+        );
+        // From the second aggregate failure every peer is slowed before any
+        // code comparison, including one presenting the correct code.
+        assert_eq!(
+            manager.validate_and_consume_at("peer-c", &code, now + 2),
+            PairingVerdict::Backoff {
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS * 2 - 1,
+            }
+        );
+        assert_eq!(
+            manager.validate_and_consume_at("peer-a", &code, now + PAIRING_BACKOFF_BASE_MS + 1),
+            PairingVerdict::Backoff {
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS,
+            }
+        );
+        assert!(manager.current().is_some());
+        assert_eq!(
+            manager.validate_and_consume_at("peer-c", &code, now + 1 + PAIRING_BACKOFF_BASE_MS * 2),
+            PairingVerdict::Accepted
+        );
+        let next = manager.issue(Duration::from_secs(60));
+        assert_eq!(
+            manager.validate_and_consume_at("peer-c", &next, now + 1 + PAIRING_BACKOFF_BASE_MS * 2),
+            PairingVerdict::Accepted
+        );
+    }
+
+    #[test]
+    fn five_failures_destroy_pending_code_with_exponential_backoff() {
+        let manager = PairingManager::new();
+        let code = manager.issue(Duration::from_secs(60));
+        let mut now = now_ms();
+        let wrong = other_code(&code);
+        for attempt in 1..MAX_PAIRING_FAILURES {
+            let expected = PAIRING_BACKOFF_BASE_MS << (attempt - 1);
+            assert_eq!(
+                manager.validate_and_consume_at("attacker", wrong, now),
+                PairingVerdict::Invalid {
+                    destroyed: false,
+                    retry_after_ms: expected,
+                }
+            );
+            if attempt >= 2 {
+                assert_eq!(
+                    manager.validate_and_consume_at("other-peer", &code, now + expected - 1),
+                    PairingVerdict::Backoff { retry_after_ms: 1 }
+                );
+            }
+            now += expected;
+        }
+        let final_delay = PAIRING_BACKOFF_BASE_MS << (MAX_PAIRING_FAILURES - 1);
+        assert_eq!(
+            manager.validate_and_consume_at("attacker", wrong, now),
+            PairingVerdict::Invalid {
+                destroyed: true,
+                retry_after_ms: final_delay,
+            }
+        );
+        // The live code is gone immediately, even if the attacker now knows it.
+        assert!(manager.current().is_none());
+        assert!(manager.marker().is_none());
+        assert_eq!(
+            manager.validate_and_consume_at("other-peer", &code, now + final_delay),
+            PairingVerdict::NoPending
+        );
+        // Re-issuing during the recorded backoff cannot bypass the penalty: the
+        // new pending code exists, but verification is still delayed.
+        let next = manager.issue(Duration::from_secs(60));
+        assert_eq!(
+            manager.validate_and_consume_at("attacker", &next, now + final_delay - 1),
+            PairingVerdict::Backoff { retry_after_ms: 1 }
+        );
+        // Explicit local cancel (closing the pairing UI) resets the round.
+        manager.clear();
+        let next = manager.issue(Duration::from_secs(60));
+        assert_eq!(
+            manager.validate_and_consume_for("attacker", &next),
+            PairingVerdict::Accepted
+        );
+    }
+
+    #[test]
+    fn set_code_validates_input_and_limits_same_phone_and_global_attempts() {
+        let manager = PairingManager::new();
+        assert!(manager.set_code("12345", Duration::from_secs(60)).is_err());
+        assert!(manager.set_code("12ab56", Duration::from_secs(60)).is_err());
+        assert!(manager.set_code("123456", Duration::from_secs(60)).is_ok());
+        assert!(manager.current().is_some());
+        let now = now_ms();
+        assert_eq!(
+            manager.validate_and_consume_at("pc-bt", "654321", now),
+            PairingVerdict::Invalid {
+                destroyed: false,
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS,
+            }
+        );
+        assert_eq!(
+            manager.validate_and_consume_at("pc-bt", "123456", now + 1),
+            PairingVerdict::Backoff {
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS - 1
+            }
+        );
+        // A second address contributes to the shared budget. Its wrong attempt
+        // starts the aggregate backoff, which then blocks yet another address.
+        assert_eq!(
+            manager.validate_and_consume_at("pc-bt-2", "654321", now + 1),
+            PairingVerdict::Invalid {
+                destroyed: false,
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS * 2,
+            }
+        );
+        assert_eq!(
+            manager.validate_and_consume_at("pc-bt-3", "123456", now + 2),
+            PairingVerdict::Backoff {
+                retry_after_ms: PAIRING_BACKOFF_BASE_MS * 2 - 1
+            }
+        );
+        assert!(manager.current().is_some());
+    }
+
+    #[test]
+    fn random_marker_is_fresh_per_round_and_never_contains_code_material() {
+        let first = PairingManager::new();
+        let second = PairingManager::new();
+        first.set_code("123456", Duration::from_secs(60)).unwrap();
+        second.set_code("123456", Duration::from_secs(60)).unwrap();
+        let a = first.marker().unwrap();
+        let b = second.marker().unwrap();
+        assert_eq!(a.len(), PAIRING_MARKER_BYTES);
+        assert!(valid_pairing_marker(&a));
+        assert_ne!(
+            a, b,
+            "independent rounds must not share a code-derived marker"
+        );
+        assert_ne!(
+            a,
+            {
+                first.set_code("123456", Duration::from_secs(60)).unwrap();
+                first.marker().unwrap()
+            },
+            "re-installing the same code starts a fresh random round"
+        );
+        assert!(first.marker_matches(&b));
+        assert!(!first.marker_matches(&[]));
+        assert!(!first.marker_matches(&[0u8; PAIRING_MARKER_BYTES]));
+        assert!(!first.marker_matches(&[7u8; PAIRING_MARKER_BYTES + 1]));
+    }
+
+    #[test]
+    fn consumed_code_opens_only_ttl_bounded_discovery_window() {
+        let manager = PairingManager::new();
+        let marker = vec![9u8; PAIRING_MARKER_BYTES];
+        assert!(!manager.marker_matches(&marker));
+        let code = manager.issue(Duration::from_secs(60));
+        assert!(manager.marker_matches(&marker));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &code),
+            PairingVerdict::Accepted
+        );
+        assert!(manager.current().is_none());
+        // Marker-only acceptance survives just for the short discovery window.
+        assert!(manager.session_active());
+        assert!(manager.marker_matches(&marker));
+        // The consumed code is not a credential anymore.
+        assert_eq!(
+            manager.validate_and_consume_for("phone-b", &code),
+            PairingVerdict::NoPending
+        );
+        // Force the TTL boundary deterministically in the state.
+        manager.lock().session_expires_ms = Some(now_ms().saturating_sub(1));
+        assert!(!manager.session_active());
+        assert!(!manager.marker_matches(&marker));
+        let fresh = manager.issue(Duration::from_secs(60));
+        assert_eq!(
+            manager.validate_and_consume_for("phone-a", &fresh),
+            PairingVerdict::Accepted
+        );
+        manager.clear_session();
+        assert!(!manager.marker_matches(&marker));
     }
 
     #[test]
@@ -803,58 +1584,30 @@ mod tests {
     }
 
     #[test]
-    fn pairing_marker_deterministic_and_windowed() {
-        let now = 1_500_000u64;
-        let window = 1_500_000 / PAIRING_MARKER_WINDOW_MS * PAIRING_MARKER_WINDOW_MS;
-        let marker = pairing_marker("123456", window);
-        assert_eq!(marker.len(), PAIRING_MARKER_BYTES);
-        assert_eq!(marker, pairing_marker("123456", window));
-        assert_ne!(marker, pairing_marker("654321", window));
-
-        // Matches the previous, current and next window.
-        for offset in [-1i64, 0, 1] {
-            let start = if offset < 0 {
-                window.saturating_sub(PAIRING_MARKER_WINDOW_MS)
-            } else {
-                window + offset as u64 * PAIRING_MARKER_WINDOW_MS
-            };
-            assert!(pairing_marker_matches(
-                "123456",
-                &pairing_marker("123456", start),
-                now
-            ));
-        }
-        // Two windows apart (or the other direction) fails.
-        assert!(!pairing_marker_matches(
-            "123456",
-            &pairing_marker("123456", window + 2 * PAIRING_MARKER_WINDOW_MS),
-            now
-        ));
-        assert!(!pairing_marker_matches(
-            "123456",
-            &pairing_marker("123456", window.saturating_sub(2 * PAIRING_MARKER_WINDOW_MS)),
-            now
-        ));
-        // Wrong code and wrong length fail.
-        assert!(!pairing_marker_matches(
-            "123456",
-            &pairing_marker("654321", window),
-            now
-        ));
-        assert!(!pairing_marker_matches("123456", &[], now));
-        assert!(!pairing_marker_matches("123456", &[0u8; 9], now));
-        assert!(!pairing_marker_matches("123456", &[0u8; 11], now));
-    }
-
-    #[test]
-    fn pairing_marker_candidates_cover_adjacent_windows() {
-        let now = 1_500_000u64;
-        let candidates = pairing_marker_candidates("123456", now);
-        assert_eq!(candidates.len(), 3);
-        assert!(candidates.contains(&pairing_marker("123456", 1_500_000 / 30_000 * 30_000)));
-        assert!(pairing_marker_matches("123456", &candidates[0], now));
-        assert!(pairing_marker_matches("123456", &candidates[1], now));
-        assert!(pairing_marker_matches("123456", &candidates[2], now));
+    fn pairing_marker_is_high_entropy_and_structurally_checked() {
+        let first = random_pairing_marker();
+        let second = random_pairing_marker();
+        assert_eq!(first.len(), PAIRING_MARKER_BYTES);
+        assert!(valid_pairing_marker(&first));
+        assert_eq!(first, first);
+        assert_ne!(first, second);
+        assert!(first.iter().any(|byte| *byte != first[0]));
+        assert!(!valid_pairing_marker(&[]));
+        assert!(!valid_pairing_marker(&[0u8; PAIRING_MARKER_BYTES]));
+        assert!(!valid_pairing_marker(&[1u8; PAIRING_MARKER_BYTES - 1]));
+        assert!(!valid_pairing_marker(&[1u8; PAIRING_MARKER_BYTES + 1]));
+        let manager = PairingManager::new();
+        assert!(!manager.marker_matches(&first));
+        manager.issue(Duration::from_secs(60));
+        let marker_a = manager.marker().unwrap();
+        // Reissuing a code starts a new round with a fresh random marker.
+        manager.issue(Duration::from_secs(60));
+        assert_ne!(marker_a, manager.marker().unwrap());
+        // Any well-formed random token is accepted only as a doorbell while a
+        // round is live; there is no equality against the secret code or HMAC.
+        assert!(manager.marker_matches(&second));
+        manager.clear();
+        assert!(!manager.marker_matches(&second));
     }
 
     #[test]
@@ -915,33 +1668,160 @@ mod tests {
 
     #[test]
     fn bt_pair_frame_roundtrip() {
+        let challenge = "ab".repeat(BT_PAIR_CHALLENGE_BYTES);
+        let host = "a".repeat(64);
+        let phone = "b".repeat(64);
         let request = BtPairFrame::Request {
             v: BT_PAIR_VERSION,
-            code: "123456".into(),
-            node_id: "node-a".into(),
+            challenge: challenge.clone(),
+            node_id: host.clone(),
             device_name: "Laptop".into(),
             relay_url: Some("https://relay.example".into()),
             direct_addresses: vec!["192.168.1.2:4000".into()],
+            lan_addrs: vec!["192.168.1.2:5000".into()],
         };
         let bytes = request.to_bytes().unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["t"], "bt_pair");
+        assert!(
+            value.get("code").is_none(),
+            "request must never carry the code"
+        );
         assert_eq!(BtPairFrame::from_bytes(&bytes).unwrap(), request);
 
-        let reply = BtPairFrame::Ok {
+        let reply = BtPairFrame::Proof {
             v: BT_PAIR_VERSION,
-            code: "123456".into(),
-            node_id: "node-b".into(),
+            challenge: challenge.clone(),
+            proof: bt_pair_proof_hex("123456", BT_PAIR_ROLE_PHONE, &challenge, &host, &phone)
+                .unwrap(),
+            node_id: phone.clone(),
             device_name: "Phone".into(),
             relay_url: None,
             direct_addresses: vec![],
+            lan_addrs: vec![],
         };
         let bytes = reply.to_bytes().unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["t"], "bt_pair_ok");
+        assert_eq!(value["t"], "bt_pair_proof");
+        assert!(value.get("code").is_none());
         assert_eq!(BtPairFrame::from_bytes(&bytes).unwrap(), reply);
 
+        let confirm = BtPairFrame::Confirm {
+            v: BT_PAIR_VERSION,
+            challenge: challenge.clone(),
+            proof: bt_pair_proof_hex("123456", BT_PAIR_ROLE_HOST, &challenge, &host, &phone)
+                .unwrap(),
+            node_id: host.clone(),
+            device_name: "Laptop".into(),
+            relay_url: None,
+            direct_addresses: vec![],
+            lan_addrs: vec![],
+        };
+        let bytes = confirm.to_bytes().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["t"], "bt_pair_confirm");
+        assert_eq!(BtPairFrame::from_bytes(&bytes).unwrap(), confirm);
         assert!(BtPairFrame::from_bytes(b"not json").is_err());
+    }
+
+    #[test]
+    fn bt_pair_proof_is_bound_to_code_role_challenge_and_ids() {
+        let challenge = hex::encode([0xabu8; BT_PAIR_CHALLENGE_BYTES]);
+        let other_challenge = hex::encode([8u8; BT_PAIR_CHALLENGE_BYTES]);
+        let host = "a".repeat(64);
+        let other_host = "c".repeat(64);
+        let phone = "b".repeat(64);
+        let proof =
+            bt_pair_proof_hex("123456", BT_PAIR_ROLE_PHONE, &challenge, &host, &phone).unwrap();
+        assert_eq!(proof.len(), 64);
+        assert!(verify_bt_pair_proof(
+            "123456",
+            BT_PAIR_ROLE_PHONE,
+            &challenge,
+            &host,
+            &phone,
+            &proof
+        ));
+        assert!(!verify_bt_pair_proof(
+            "123457",
+            BT_PAIR_ROLE_PHONE,
+            &challenge,
+            &host,
+            &phone,
+            &proof
+        ));
+        assert!(!verify_bt_pair_proof(
+            "123456",
+            BT_PAIR_ROLE_HOST,
+            &challenge,
+            &host,
+            &phone,
+            &proof
+        ));
+        assert!(!verify_bt_pair_proof(
+            "123456",
+            BT_PAIR_ROLE_PHONE,
+            &other_challenge,
+            &host,
+            &phone,
+            &proof
+        ));
+        assert!(!verify_bt_pair_proof(
+            "123456",
+            BT_PAIR_ROLE_PHONE,
+            &challenge,
+            &other_host,
+            &phone,
+            &proof
+        ));
+        assert!(!verify_bt_pair_proof(
+            "123456",
+            BT_PAIR_ROLE_PHONE,
+            &challenge,
+            &host,
+            &phone,
+            "not-a-proof"
+        ));
+        assert!(parse_bt_pair_challenge(&challenge.to_uppercase()).is_err());
+        assert!(bt_pair_proof_hex("12345", BT_PAIR_ROLE_PHONE, &challenge, &host, &phone).is_err());
+    }
+
+    #[test]
+    fn pairing_proof_validation_shares_rate_limit_and_destroys_after_five_failures() {
+        let accepted_manager = PairingManager::new();
+        let code = accepted_manager.issue(Duration::from_secs(60));
+        assert_eq!(code.len(), 6);
+        let peer = "AA:BB:CC:DD:EE:01";
+        let verdict = accepted_manager.validate_proof_for(peer, |candidate| candidate == code);
+        assert_eq!(verdict, PairingVerdict::Accepted);
+        assert!(
+            accepted_manager.current().is_none(),
+            "accepted proof consumes the code"
+        );
+
+        let manager = PairingManager::new();
+        let code = manager.issue(Duration::from_secs(60));
+        let mut clock = now_ms();
+        for attempt in 1..=MAX_PAIRING_FAILURES {
+            let verdict = manager.validate_proof_at(peer, clock, |candidate| {
+                assert_eq!(candidate, code);
+                false
+            });
+            let PairingVerdict::Invalid {
+                destroyed,
+                retry_after_ms,
+            } = verdict
+            else {
+                panic!("attempt {attempt} should count as an invalid proof: {verdict:?}");
+            };
+            assert_eq!(destroyed, attempt == MAX_PAIRING_FAILURES);
+            assert_eq!(manager.current().is_some(), attempt < MAX_PAIRING_FAILURES);
+            clock = clock.saturating_add(retry_after_ms.saturating_add(1));
+        }
+        assert_eq!(
+            manager.validate_proof_at(peer, clock, |_| true),
+            PairingVerdict::NoPending
+        );
     }
 
     #[test]

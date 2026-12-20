@@ -4,22 +4,32 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.core.content.ContextCompat
 
-/** Restores the connection after reboot / app update when the OS permits it. */
+/**
+ * Restores the light background standby after reboot or an app update.
+ * This deliberately never starts the foreground service: the user should not
+ * receive a new persistent notification just because the phone rebooted.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            return
+        }
+        val app = context.applicationContext
+        if (!BackgroundBootstrap.isUserUnlocked(app)) {
+            Log.i("AirLoomBoot", "boot deferred until user unlock: $action")
+            return
+        }
         runCatching {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, AirLoomService::class.java),
-            )
+            BackgroundBootstrap.ensureStarted(app, "boot:$action")
+            // Keep the process alive while the light core initialization runs.
+            BackgroundBootstrap.scheduleWake(app, "boot:$action", requireNetwork = false)
         }.onFailure {
-            // Android 15 blocks dataSync FGS starts from BOOT_COMPLETED; opening the
-            // app once is enough to restore the sticky service.
-            Log.i("AirLoomBoot", "service start deferred: ${it.message}")
+            Log.i("AirLoomBoot", "background revival deferred: ${it.message}")
         }
     }
 }

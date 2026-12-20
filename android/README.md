@@ -1,8 +1,8 @@
 # AirLoom Android
 
 Kotlin + Jetpack Compose client for AirLoom. Built on the shared `airloom-core`
-Rust library through UniFFI; the Compose UI, foreground service, clipboard
-bridge, notification listener and Direct Share targets are all wired.
+Rust library through UniFFI; the Compose UI, notification-free background bootstrap,
+clipboard bridge, notification listener and Direct Share targets are all wired.
 
 ## Build
 
@@ -43,9 +43,12 @@ export `Java_com_airloom_app_NativeContext_initializeNative` (implemented in
 
 ## Permissions and system integration
 
-- Android 14+ `dataSync` foreground service (`AirLoomService`).
-- Shizuku or one-time ADB `appops set <pkg> READ_CLIPBOARD allow` for background
-  clipboard; manual mode is also available.
+- Notification-free background runtime: `BackgroundBootstrap` + standard `WorkManager` jobs (`BackgroundWakeWorker`, `BackgroundPatrolWorker`, `ClipboardDeliveryWorker`, `ShareDeliveryWorker`). There is no foreground service and no persistent notification; quick proxies stage content in a private outbox and hand delivery to an ordinary WorkManager job that wakes the same core.
+- Clipboard sync needs no extra system authorization or computer command: PC→phone is automatic; phone→PC
+  uses the text selection action “复制到电脑”, the Quick Settings tile “同步剪贴板”, or
+  the foreground return read. Explicit sends with no near-field link open a 60-second Iroh
+  window that carries only that clipboard item; notifications are queued locally (200 max)
+  and flushed only after a near-field reconnect or when the app returns to foreground.
 - `NotificationListenerService` with app whitelist, 2 s core dedup and per-app
   rate limiting.
 - Direct Share shortcuts “复制到电脑 / 发送到电脑” via `ShareProxyActivity`.

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::Notify;
 
 use crate::error::{CoreError, Result};
@@ -82,19 +82,65 @@ pub fn chunk_sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
-/// Streams a file from `start_offset` to `total` on `out`.
+/// Streams a file from `start_offset` to `total` on `out` while computing the
+/// whole-file SHA-256 incrementally, so no separate pre-transfer read is needed.
 pub struct ChunkSender {
     file: tokio::fs::File,
+    hasher: Sha256,
+    hashed_until: u64,
+    whole_hash: Option<[u8; 32]>,
 }
 
 impl ChunkSender {
     pub async fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        Ok(Self {
-            file: crate::files::open_for_read(path).await?,
-        })
+        Ok(Self::from_tokio_file(
+            crate::files::open_for_read(path).await?,
+        ))
     }
 
-    /// Sends chunks until `total` bytes have been covered. Returns bytes sent.
+    pub async fn from_std_file(file: std::fs::File) -> Result<Self> {
+        Ok(Self::from_tokio_file(tokio::fs::File::from_std(file)))
+    }
+
+    fn from_tokio_file(file: tokio::fs::File) -> Self {
+        Self {
+            file,
+            hasher: Sha256::new(),
+            hashed_until: 0,
+            whole_hash: None,
+        }
+    }
+
+    /// Whole-file SHA-256 once `send` has covered the declared total.
+    pub fn whole_sha256(&self) -> Option<[u8; 32]> {
+        self.whole_hash
+    }
+
+    async fn hash_prefix(
+        &mut self,
+        end: u64,
+        control: &TransferControl,
+    ) -> Result<()> {
+        let mut buf = vec![0u8; CHUNK_SIZE];
+        let mut offset = 0u64;
+        while offset < end {
+            control.checkpoint().await?;
+            let want = ((end - offset) as usize).min(buf.len());
+            let read = self.file.read(&mut buf[..want]).await?;
+            if read == 0 {
+                return Err(CoreError::Transfer(format!(
+                    "source ended early while hashing prefix at offset {offset}"
+                )));
+            }
+            self.hasher.update(&buf[..read]);
+            offset += read as u64;
+        }
+        self.hashed_until = end;
+        Ok(())
+    }
+
+    /// Sends chunks until `total` bytes have been covered and updates the
+    /// streaming whole-file hash. Returns bytes sent.
     pub async fn send<W>(
         &mut self,
         out: &mut W,
@@ -111,6 +157,9 @@ impl ChunkSender {
                 "start offset beyond file length".into(),
             ));
         }
+        if self.hashed_until < start_offset {
+            self.hash_prefix(start_offset, control).await?;
+        }
         let mut offset = start_offset;
         while offset < total {
             control.checkpoint().await?;
@@ -123,18 +172,27 @@ impl ChunkSender {
             }
             let hash = chunk_sha256(&data);
             write_chunk_frame(out, &hash, &data).await?;
+            self.hasher.update(&data);
             offset += data.len() as u64;
+            self.hashed_until = offset;
             on_progress(offset);
+        }
+        if self.hashed_until == total {
+            let digest: [u8; 32] = self.hasher.clone().finalize().into();
+            self.whole_hash = Some(digest);
         }
         Ok(offset - start_offset)
     }
 }
 
-/// Receives chunks into a `.airloom-part` file and promotes it on success.
+/// Receives chunks into a `.airloom-part` file, computes the whole-file
+/// SHA-256 while writing, and promotes it on success.
 pub struct ChunkReceiver {
     writer: ChunkWriter,
     total: u64,
     received: u64,
+    hasher: Sha256,
+    hashed_until: u64,
 }
 
 impl ChunkReceiver {
@@ -145,10 +203,29 @@ impl ChunkReceiver {
         resume_offset: u64,
     ) -> Result<Self> {
         let writer = ChunkWriter::open(final_path, resume_offset).await?;
+        let mut hasher = Sha256::new();
+        if resume_offset > 0 {
+            let mut partial = tokio::fs::File::open(writer.part_path()).await?;
+            let mut buf = vec![0u8; CHUNK_SIZE];
+            let mut remaining = resume_offset;
+            while remaining > 0 {
+                let want = (remaining as usize).min(buf.len());
+                let read = partial.read(&mut buf[..want]).await?;
+                if read == 0 {
+                    return Err(CoreError::Transfer(
+                        "partial file shorter than resume offset".into(),
+                    ));
+                }
+                hasher.update(&buf[..read]);
+                remaining -= read as u64;
+            }
+        }
         Ok(Self {
             writer,
             total,
             received: resume_offset,
+            hasher,
+            hashed_until: resume_offset,
         })
     }
 
@@ -194,21 +271,31 @@ impl ChunkReceiver {
                 return Err(CoreError::Transfer("chunk exceeds declared size".into()));
             }
             self.writer.write_chunk(self.received, &data).await?;
+            self.hasher.update(&data);
             self.received += data.len() as u64;
+            self.hashed_until = self.received;
             on_progress(self.received);
         }
         Ok(self.received)
     }
 
-    /// Finalizes with an optional whole-file digest check.
-    pub async fn finish(self, expected_sha256: Option<[u8; 32]>) -> Result<PathBuf> {
-        if self.received != self.total {
+    /// Finalizes by comparing the streamed whole-file digest with the tail
+    /// frame's expected hash, then atomically promoting the partial file.
+    pub async fn finish(&mut self, expected_sha256: Option<[u8; 32]>) -> Result<PathBuf> {
+        if self.received != self.total || self.hashed_until != self.total {
             return Err(CoreError::Transfer(format!(
                 "incomplete transfer: {} of {} bytes",
                 self.received, self.total
             )));
         }
-        self.writer.finish(expected_sha256).await
+        let digest: [u8; 32] = self.hasher.clone().finalize().into();
+        self.writer.finish_with_digest(expected_sha256, digest).await
+    }
+
+    /// Removes only this receiver's own partial file while its target
+    /// reservation is still held, so concurrent transfers cannot be affected.
+    pub async fn discard_partial(&mut self) {
+        self.writer.discard_partial().await;
     }
 }
 
@@ -322,5 +409,74 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("chunk hash mismatch"));
         assert!(!dst.exists());
+    }
+
+    #[tokio::test]
+    async fn streaming_sha256_matches_tail_and_resume_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_path = dir.path().join("src.bin");
+        let payload: Vec<u8> = (0..(CHUNK_SIZE * 2 + 31))
+            .map(|i| (i % 199) as u8)
+            .collect();
+        std::fs::write(&src_path, &payload).unwrap();
+        let whole: [u8; 32] = Sha256::digest(&payload).into();
+        let dst_path = dir.path().join("dst.bin");
+
+        // Receiver resumes after one verified chunk already on disk.
+        {
+            let mut w = ChunkWriter::open(&dst_path, 0).await.unwrap();
+            w.write_chunk(0, &payload[..CHUNK_SIZE]).await.unwrap();
+            w.flush().await.unwrap();
+        }
+        let (mut tx, mut rx) = tokio::io::duplex(256 * 1024);
+        let mut sender = ChunkSender::open(&src_path).await.unwrap();
+        let mut receiver = ChunkReceiver::open(&dst_path, payload.len() as u64, CHUNK_SIZE as u64)
+            .await
+            .unwrap();
+        let control = TransferControl::new();
+        let send_fut = sender.send(
+            &mut tx,
+            CHUNK_SIZE as u64,
+            payload.len() as u64,
+            &control,
+            |_| {},
+        );
+        let recv_fut = receiver.receive(&mut rx, &control, |_| {});
+        let (a, b) = tokio::join!(send_fut, recv_fut);
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(sender.whole_sha256(), Some(whole));
+        let final_path = receiver.finish(Some(whole)).await.unwrap();
+        assert_eq!(std::fs::read(final_path).unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn tampered_tail_hash_is_rejected_and_part_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let dst_path = dir.path().join("dst.bin");
+        let payload = b"streamed payload for tamper test".to_vec();
+        let (mut tx, mut rx) = tokio::io::duplex(4096);
+        let mut sender = ChunkSender::open({
+            let p = dir.path().join("src.bin");
+            std::fs::write(&p, &payload).unwrap();
+            p
+        })
+        .await
+        .unwrap();
+        let control = TransferControl::new();
+        let mut receiver = ChunkReceiver::open(&dst_path, payload.len() as u64, 0)
+            .await
+            .unwrap();
+        let send_fut = sender.send(&mut tx, 0, payload.len() as u64, &control, |_| {});
+        let recv_fut = receiver.receive(&mut rx, &control, |_| {});
+        let (a, b) = tokio::join!(send_fut, recv_fut);
+        a.unwrap();
+        b.unwrap();
+        assert_ne!(sender.whole_sha256().unwrap(), [0u8; 32]);
+
+        let err = receiver.finish(Some([0u8; 32])).await.unwrap_err();
+        assert!(err.to_string().contains("whole-file hash mismatch"));
+        assert!(!dst_path.exists());
+        assert!(!crate::files::OutputDir::part_path(&dst_path).exists());
     }
 }

@@ -3,27 +3,28 @@ package com.airloom.app.service
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import com.airloom.app.data.AppSettings
 import com.airloom.app.data.FeedItem
 import com.airloom.app.sync.AppIconCache
 import com.airloom.app.sync.CoreHolder
 import com.airloom.app.sync.NotificationImages
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import uniffi.airloom_core.FfiNotificationImage
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Mirrors user-visible notifications to the phone feed and paired PC through a
@@ -39,26 +40,136 @@ class AirLoomNotificationListener : NotificationListenerService() {
     private val recentFingerprints = HashMap<String, Long>()
     private val recentGroupChildren = ConcurrentHashMap<String, Long>()
 
+    /**
+     * B25: the system callback only captures the (already immutable) system
+     * snapshot and does a non-blocking trySend here. One IO worker drains this
+     * per-service inbox in order; on overflow the oldest waiting snapshot is
+     * dropped so memory stays bounded and the newest notification still wins.
+     */
+    private val workerLock = Any()
+    private var inbox: Channel<StatusBarNotification>? = null
+    private var workerJob: Job? = null
+    private var destroyed = false
+
     override fun onCreate() {
         super.onCreate()
+        synchronized(workerLock) { destroyed = false }
         ensureCoreServiceAlive("onCreate")
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         isBound = true
+        ensureWorker()
         ensureCoreServiceAlive("onListenerConnected")
     }
 
     override fun onListenerDisconnected() {
         isBound = false
+        // The binding is gone: stop the consumer and discard waiting snapshots.
+        // The worker Job is kept until it has fully finished; if a notification
+        // races in, its successor is only started from the old Job's completion,
+        // so notification processing never overlaps.
+        stopWorker()
         super.onListenerDisconnected()
         ensureBound(this)
     }
 
+    override fun onDestroy() {
+        isBound = false
+        synchronized(workerLock) { destroyed = true }
+        stopWorker()
+        scope.cancel()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         isBound = true
-        ensureCoreServiceAlive("onNotificationPosted")
+        try {
+            // B25: main-thread budget is only a package-name peek + trySend.
+            // AppSettings.get, AppIconCache.get (PackageManager + PNG + disk),
+            // filtering, dedup and the offline queue all run on the IO worker.
+            val pkg = sbn.packageName
+            if (pkg == null || pkg == packageName) return
+            val pending = ensureWorker()
+            // A closed channel (disconnect/destroy race) or a full channel with
+            // DROP_OLDEST never throws and never blocks the system callback.
+            pending.trySend(sbn)
+        } catch (err: Throwable) {
+            Log.w(TAG, "notification enqueue skipped: ${err.message}")
+        }
+    }
+
+    /**
+     * Returns the live inbox, creating it and (re)starting the single worker
+     * when necessary. Must be called from the system callback thread; the lock
+     * is only held for tiny, non-blocking bookkeeping.
+     */
+    private fun ensureWorker(): Channel<StatusBarNotification> {
+        synchronized(workerLock) {
+            // stopWorker() nulls inbox before cancelling its channel, so a
+            // non-null inbox is always an open channel owned by this instance.
+            inbox?.let { return it }
+            val fresh = Channel<StatusBarNotification>(
+                capacity = INBOX_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            )
+            inbox = fresh
+            val previous = workerJob
+            if (previous != null && !previous.isCompleted) {
+                // Never let a cancelled-but-still-unwinding worker overlap its
+                // successor. invokeOnCompletion runs immediately if it just
+                // completed, and on the final completion otherwise.
+                previous.invokeOnCompletion { startWorker(fresh, previous) }
+            } else {
+                startWorker(fresh, previous)
+            }
+            return fresh
+        }
+    }
+
+    private fun startWorker(channel: Channel<StatusBarNotification>, predecessor: Job?) {
+        synchronized(workerLock) {
+            if (destroyed || inbox !== channel) return
+            if (workerJob !== predecessor) return
+            workerJob = scope.launch(Dispatchers.IO) { consumeNotifications(channel) }
+        }
+    }
+
+    private fun stopWorker() {
+        synchronized(workerLock) {
+            val current = inbox
+            inbox = null
+            // cancel() drops buffered snapshots too (close() would let the
+            // consumer drain them before finishing).
+            current?.cancel()
+            workerJob?.cancel()
+        }
+    }
+
+    /** The only consumer of [channel]: strictly sequential, IO dispatcher. */
+    private suspend fun consumeNotifications(channel: Channel<StatusBarNotification>) {
+        for (sbn in channel) {
+            try {
+                processNotification(sbn)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                Log.w(TAG, "notification processing skipped: ${err.message}")
+            }
+        }
+    }
+
+    /**
+     * Full 5-layer notification pipeline, off the main thread and serialized
+     * per listener: AppSettings/AppIconCache reads, whitelist & nature filters,
+     * group-summary suppression, 4s dedup, image extraction, phone feed and the
+     * 200-entry persistent offline queue (via CoreHolder) all keep their
+     * original order and semantics.
+     */
+    private suspend fun processNotification(sbn: StatusBarNotification) {
+        runCatching { ensureCoreServiceAlive("onNotificationPosted") }
+            .onFailure { Log.w(TAG, "notification bootstrap failed: ${it.message}") }
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
         val notification = sbn.notification ?: return
@@ -106,44 +217,45 @@ class AirLoomNotificationListener : NotificationListenerService() {
         }
 
         val postedAt = sbn.postTime.takeIf { it > 0 } ?: now
-        scope.launch {
-            val pictures = runCatching {
-                NotificationImages.extract(this@AirLoomNotificationListener, notification)
-            }.getOrDefault(emptyList())
-            val imageUrls = pictures.map {
-                "data:${it.mime};base64," + Base64.encodeToString(it.bytes, Base64.NO_WRAP)
-            }
-            CoreHolder.addFeed(
-                FeedItem(
-                    kind = "notification",
-                    title = title,
-                    text = body,
-                    source = "phone",
-                    appName = appName,
-                    packageName = pkg,
-                    icon = meta.dataUrl,
-                    images = imageUrls,
-                ),
-            )
-            val ffiImages = pictures.map {
-                FfiNotificationImage(
-                    mime = it.mime,
-                    width = it.width.toUInt(),
-                    height = it.height.toUInt(),
-                    data = it.bytes,
-                )
-            }
-            // Layer 5: deliver now or queue into the 3-minute backfill buffer if reconnecting
-            CoreHolder.sendOrQueueNotification(
-                packageName = pkg,
-                appName = appName,
+        val pictures = runCatching {
+            NotificationImages.extract(this, notification)
+        }.getOrDefault(emptyList())
+        val imageUrls = pictures.map {
+            "data:${it.mime};base64," + Base64.encodeToString(it.bytes, Base64.NO_WRAP)
+        }
+        CoreHolder.addFeed(
+            FeedItem(
+                kind = "notification",
                 title = title,
-                body = body,
-                iconPng = meta.pngBytes,
-                images = ffiImages,
-                postedMs = postedAt,
+                text = body,
+                source = "phone",
+                appName = appName,
+                packageName = pkg,
+                icon = meta.dataUrl,
+                images = imageUrls,
+            ),
+        )
+        val ffiImages = pictures.map {
+            FfiNotificationImage(
+                mime = it.mime,
+                width = it.width.toUInt(),
+                height = it.height.toUInt(),
+                data = it.bytes,
             )
         }
+        // Layer 5: deliver now or queue into the 3-minute backfill buffer if reconnecting.
+        // Both calls are already off the main thread: CoreHolder persists the
+        // item synchronously (bounded 200-entry queue) and starts its own IO
+        // flush; it never suspends this worker on the native send.
+        CoreHolder.sendOrQueueNotification(
+            packageName = pkg,
+            appName = appName,
+            title = title,
+            body = body,
+            iconPng = meta.pngBytes,
+            images = ffiImages,
+            postedMs = postedAt,
+        )
     }
 
     private fun isHardFilteredNature(notification: Notification, sbn: StatusBarNotification): Boolean {
@@ -233,42 +345,19 @@ class AirLoomNotificationListener : NotificationListenerService() {
     }
 
     private fun ensureCoreServiceAlive(trigger: String) {
-        if (AirLoomService.isRunning && CoreHolder.started.value) return
-        val now = SystemClock.elapsedRealtime()
-        val prev = lastReviveAttemptMs.get()
-        if (now - prev < REVIVE_DEBOUNCE_MS) return
-        if (!lastReviveAttemptMs.compareAndSet(prev, now)) return
-
-        val appCtx = applicationContext
-        runCatching { CoreHolder.attachIfNeeded(appCtx) }
-        if (!AirLoomService.isRunning) {
-            val svcIntent = Intent(appCtx, AirLoomService::class.java)
-            runCatching {
-                ContextCompat.startForegroundService(appCtx, svcIntent)
-            }.onFailure { err ->
-                Log.w(TAG, "[$trigger] startForegroundService blocked: ${err.message}")
-                runCatching { appCtx.startService(svcIntent) }
-                    .onFailure { fallbackErr ->
-                        Log.w(TAG, "[$trigger] startService fallback blocked: ${fallbackErr.message}")
-                    }
-            }
-        }
-        scope.launch {
-            runCatching {
-                CoreHolder.ensureClient()
-                CoreHolder.triggerFastReconnect()
-            }.onFailure { err ->
-                Log.w(TAG, "[$trigger] core revive failed: ${err.message}")
-            }
-        }
+        // Listener events are a system-controlled revival path.  Keep it
+        // notification-free: the shared bootstrap restores the light core,
+        // then asks the system to rebind this listener.  It must not start the
+        // foreground service or force an Iroh reconnect from the background.
+        BackgroundBootstrap.ensureStarted(applicationContext, "notification:$trigger")
     }
 
     companion object {
         private const val TAG = "AirLoomNotifyAnchor"
+        /** Bounded worker inbox: overflow drops the oldest waiting snapshot. */
+        private const val INBOX_CAPACITY = 64
         private const val DEDUP_WINDOW_MS = 4_000L
         private const val GROUP_CHILD_WINDOW_MS = 2_500L
-        private const val REVIVE_DEBOUNCE_MS = 3_000L
-        private val lastReviveAttemptMs = AtomicLong(0L)
 
         @Volatile
         var isBound: Boolean = false

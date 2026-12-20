@@ -17,6 +17,8 @@ pub struct Settings {
     pub device_name: String,
     pub auto_clipboard: bool,
     pub receive_notifications: bool,
+    /// 开启「接收手机通知」时，游戏/全屏状态下仅静默收录、不弹系统横幅。
+    pub notify_dnd_fullscreen: bool,
     pub autostart: bool,
     pub hotkey: String,
     pub transfer_timeout_secs: u64,
@@ -37,6 +39,7 @@ impl Default for Settings {
             device_name: default_device_name(),
             auto_clipboard: true,
             receive_notifications: true,
+            notify_dnd_fullscreen: true,
             autostart: false,
             hotkey: "Alt+Shift+A".to_string(),
             transfer_timeout_secs: 600,
@@ -78,7 +81,7 @@ impl Settings {
 }
 
 pub fn default_device_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "AirLoom Windows".to_string())
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "轻络 Windows".to_string())
 }
 
 pub fn default_save_dir() -> String {
@@ -117,5 +120,37 @@ impl Settings {
         }
         let raw = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&path, raw).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn game_fullscreen_dnd_defaults_to_enabled() {
+        let settings = Settings::default();
+        assert!(settings.receive_notifications);
+        assert!(settings.notify_dnd_fullscreen);
+
+        let legacy: Settings = serde_json::from_str(r#"{"receive_notifications":true}"#).unwrap();
+        assert!(legacy.notify_dnd_fullscreen);
+    }
+
+    #[test]
+    fn game_fullscreen_dnd_round_trips_serialization() {
+        let raw = serde_json::to_string(&Settings {
+            notify_dnd_fullscreen: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert!(raw.contains(r#""notify_dnd_fullscreen":false"#));
+        let parsed: Settings = serde_json::from_str(&raw).unwrap();
+        assert!(!parsed.notify_dnd_fullscreen);
+
+        let mut settings = Settings::default();
+        settings.notify_dnd_fullscreen = false;
+        settings.sanitize();
+        assert!(!settings.notify_dnd_fullscreen);
     }
 }

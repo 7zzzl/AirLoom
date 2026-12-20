@@ -26,6 +26,11 @@ data class FeedItem(
     val latencyMs: Long? = null,
     val pinned: Boolean = false,
     val pinnedAt: Long = 0L,
+    /** 原图像素尺寸，用于卡片与预览页正确显示分辨率。 */
+    val width: Int = 0,
+    val height: Int = 0,
+    /** Stable key for merging identical clipboard content on both ends. */
+    val contentKey: String? = null,
 )
 
 /** Durable, bounded activity feed (kept small; the log ring buffer is separate). */
@@ -36,43 +41,93 @@ class FeedStore private constructor(context: Context) {
 
     private fun ensureLoadedLocked(): MutableList<FeedItem> =
         cached ?: read().also { items ->
-            val hadDemo = items.removeAll { it.id.startsWith("demo-") }
+            var dirty = items.removeAll { it.id.startsWith("demo-") }
+            // Older builds stored a UI status line as the body of image
+            // clipboard cards. Strip that fake text (drop rows that have no
+            // real content left) and persist the cleaned list once.
+            val before = items.toList()
+            items.removeAll { item ->
+                item.kind == "clipboard" &&
+                    item.text == LEGACY_CLIPBOARD_STATUS &&
+                    item.path.isNullOrBlank() &&
+                    item.preview.isNullOrBlank()
+            }
+            items.forEachIndexed { index, item ->
+                if (item.kind == "clipboard" && item.text == LEGACY_CLIPBOARD_STATUS) {
+                    items[index] = item.copy(text = null)
+                }
+            }
+            // Collapse historical duplicate clipboard rows, keeping the newest
+            // row's content and timestamp as the single surviving card.
+            val merged = mutableListOf<FeedItem>()
+            for (item in items.sortedBy { it.ts }) {
+                if (item.kind == "clipboard") {
+                    val duplicateIndex = merged.indexOfFirst { sameClipboardContent(it, item) }
+                    if (duplicateIndex >= 0) {
+                        val old = merged[duplicateIndex]
+                        merged[duplicateIndex] = item.copy(
+                            id = old.id,
+                            contentKey = item.contentKey ?: old.contentKey,
+                        )
+                        continue
+                    }
+                }
+                merged.add(item)
+            }
+            items.clear()
+            items.addAll(merged.sortedByDescending { it.ts })
+            if (before != items) dirty = true
             cached = items
-            if (hadDemo) write(items)
+            if (dirty) write(items)
         }
 
     fun list(): List<FeedItem> = synchronized(lock) {
-        ensureLoadedLocked().sortedWith(
-            compareByDescending<FeedItem> { it.pinned }
-                .thenByDescending { if (it.pinned) it.pinnedAt else it.ts },
-        )
+        ensureLoadedLocked().sortedByDescending { it.ts }
     }
 
     fun add(item: FeedItem) {
         synchronized(lock) {
             val items = ensureLoadedLocked()
-            items.add(0, item)
-            while (items.size > MAX_ITEMS) {
-                val dropIdx = items.indexOfLast { !it.pinned }
-                if (dropIdx >= 0) items.removeAt(dropIdx) else break
-            }
+            items.add(item.copy(pinned = false, pinnedAt = 0L))
+            val sorted = items.sortedByDescending { it.ts }
+            items.clear()
+            items.addAll(sorted.take(MAX_ITEMS))
             write(items)
         }
     }
 
-    fun togglePin(id: String): FeedItem? = synchronized(lock) {
+    /**
+     * Merges a clipboard row by content key. The newest timestamp wins and the
+     * existing row id is preserved, so the single card simply moves up the feed.
+     */
+    fun mergeClipboard(item: FeedItem): List<FeedItem> = synchronized(lock) {
         val items = ensureLoadedLocked()
-        val idx = items.indexOfFirst { it.id == id }
-        if (idx < 0) return@synchronized null
-        val cur = items[idx]
-        val nextPinned = !cur.pinned
-        val updated = cur.copy(
-            pinned = nextPinned,
-            pinnedAt = if (nextPinned) System.currentTimeMillis() else 0L,
-        )
-        items[idx] = updated
+        val incoming = item.copy(pinned = false, pinnedAt = 0L)
+        val existing = items.indexOfFirst { sameClipboardContent(it, incoming) }
+        if (existing >= 0) {
+            val old = items[existing]
+            items[existing] = incoming.copy(
+                id = old.id,
+                contentKey = old.contentKey ?: incoming.contentKey,
+            )
+        } else {
+            items.add(incoming)
+        }
+        val sorted = items.sortedByDescending { it.ts }.take(MAX_ITEMS)
+        items.clear()
+        items.addAll(sorted)
         write(items)
-        updated
+        items.toList()
+    }
+
+    private fun sameClipboardContent(a: FeedItem, b: FeedItem): Boolean {
+        if (a.kind != "clipboard" || b.kind != "clipboard") return false
+        if (!a.contentKey.isNullOrEmpty() && !b.contentKey.isNullOrEmpty()) {
+            return a.contentKey == b.contentKey
+        }
+        if (!a.text.isNullOrEmpty() && !b.text.isNullOrEmpty()) return a.text == b.text
+        if (!a.preview.isNullOrEmpty() && !b.preview.isNullOrEmpty()) return a.preview == b.preview
+        return false
     }
 
     fun clear() = synchronized(lock) {
@@ -113,6 +168,9 @@ class FeedStore private constructor(context: Context) {
                     latencyMs = o.optLong("latencyMs").takeIf { it > 0 },
                     pinned = o.optBoolean("pinned", false),
                     pinnedAt = o.optLong("pinnedAt", 0L),
+                    width = o.optInt("width", 0),
+                    height = o.optInt("height", 0),
+                    contentKey = o.optString("contentKey").takeIf { it.isNotEmpty() },
                 )
             }
         }.getOrDefault(mutableListOf())
@@ -142,6 +200,9 @@ class FeedStore private constructor(context: Context) {
                         put("pinned", true)
                         put("pinnedAt", item.pinnedAt)
                     }
+                    if (item.width > 0) put("width", item.width)
+                    if (item.height > 0) put("height", item.height)
+                    item.contentKey?.let { put("contentKey", it) }
                 },
             )
         }
@@ -151,6 +212,7 @@ class FeedStore private constructor(context: Context) {
     companion object {
         private const val KEY = "items"
         private const val MAX_ITEMS = 100
+        private const val LEGACY_CLIPBOARD_STATUS = "已写入手机剪贴板"
 
         @Volatile private var instance: FeedStore? = null
 

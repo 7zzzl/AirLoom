@@ -30,9 +30,8 @@ const LENGTH_PREFIX: usize = 4;
 pub struct BtLink {
     link: BleLink,
     rbuf: Vec<u8>,
-    /// Client side only: the first complete payload after our hello is the
-    /// host's hello reply, not application data.
-    awaiting_reply: bool,
+    /// True when this end sent the client hello (as opposed to acting as host).
+    client: bool,
 }
 
 impl BtLink {
@@ -41,14 +40,15 @@ impl BtLink {
         Self {
             link: BleLink::new_with_limit(local, secret, mtu, BT_FRAME_MAX),
             rbuf: Vec::new(),
-            awaiting_reply: false,
+            client: false,
         }
     }
 
     /// Sends the client hello and returns the framed bytes for the socket.
+    /// The link is NOT ready until the host's encrypted reply and proof verify.
     pub fn attach_client(&mut self, peer: EndpointId) -> Result<Vec<u8>> {
         let packets = self.link.hello(peer)?;
-        self.awaiting_reply = true;
+        self.client = true;
         let mut out = Vec::new();
         for packet in packets {
             Self::push_frame(&mut out, &packet);
@@ -56,10 +56,24 @@ impl BtLink {
         Ok(out)
     }
 
-    /// Feeds bytes read from the socket.
+    /// Feeds bytes read from the socket without an external trust check.
     ///
     /// Returns `(bytes to write back to the socket, completed payloads)`.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>)> {
+        self.feed_authorized(bytes, |_| true)
+    }
+
+    /// Feeds bytes read from the socket, consulting `is_trusted` after the
+    /// hello proof verifies and before the host reply is emitted or the link
+    /// becomes ready.
+    pub fn feed_authorized<F>(
+        &mut self,
+        bytes: &[u8],
+        mut is_trusted: F,
+    ) -> Result<(Vec<u8>, Vec<Vec<u8>>)>
+    where
+        F: FnMut(&EndpointId) -> bool,
+    {
         self.rbuf.extend_from_slice(bytes);
 
         let mut frames = Vec::new();
@@ -90,18 +104,26 @@ impl BtLink {
         let mut out = Vec::new();
         let mut payloads = Vec::new();
         for frame in frames {
-            let (rx, packets) = self.link.receive(&frame)?;
+            let (rx, packets) = match self.link.receive_authorized(&frame, &mut is_trusted) {
+                Ok(result) => result,
+                Err(err) => {
+                    self.link.reset();
+                    self.rbuf.clear();
+                    return Err(err);
+                }
+            };
             for packet in packets {
                 Self::push_frame(&mut out, &packet);
             }
             if let Some(payload) = rx.payload {
-                if self.awaiting_reply {
-                    // `BleLink` marks the client ready as soon as its hello is
-                    // sent, so the host's reply would otherwise surface as an
-                    // application payload.
-                    self.awaiting_reply = false;
-                } else {
+                if self.link.is_ready() {
                     payloads.push(payload);
+                } else {
+                    // A payload surfaced before Ready can only be a protocol
+                    // violation; never hand it to the application layer.
+                    return Err(CoreError::protocol(
+                        "Bluetooth payload arrived before link authentication",
+                    ));
                 }
             }
         }
@@ -120,6 +142,10 @@ impl BtLink {
 
     pub fn is_ready(&self) -> bool {
         self.link.is_ready()
+    }
+
+    pub fn is_client(&self) -> bool {
+        self.client
     }
 
     pub fn peer(&self) -> Option<EndpointId> {
@@ -142,7 +168,7 @@ impl BtLink {
     pub fn reset(&mut self) {
         self.link.reset();
         self.rbuf.clear();
-        self.awaiting_reply = false;
+        self.client = false;
     }
 
     fn push_frame(out: &mut Vec<u8>, packet: &[u8]) {
@@ -168,7 +194,8 @@ mod tests {
         let mut host = BtLink::new(b_id, b_secret, 244);
 
         let hello = client.attach_client(b_id).unwrap();
-        assert!(client.is_ready());
+        assert!(!client.is_ready(), "客户端在验证主机 proof 前不得就绪");
+        assert!(client.send(b"too-early").is_err());
         assert!(!host.is_ready());
 
         // Feed the hello in awkward chunk sizes, like RFCOMM read() would.
@@ -184,8 +211,15 @@ mod tests {
         assert!(payloads.is_empty());
         assert!(!out.is_empty());
 
-        let (_, done) = client.feed(&out).unwrap();
-        assert!(done.is_empty());
+        // 客户端验证主机回复后才进入 Ready。
+        let mut became_ready = false;
+        for chunk in out.chunks(5) {
+            let (_, done) = client.feed(chunk).unwrap();
+            became_ready |= client.is_ready();
+            assert!(done.is_empty());
+        }
+        assert!(became_ready);
+        assert!(client.is_ready());
 
         let wire = client.send(b"rfcomm payload").unwrap();
         let (_, done) = host.feed(&wire).unwrap();
@@ -199,8 +233,11 @@ mod tests {
         let mut host = BtLink::new(b_id, b_secret, 4096);
 
         let hello = client.attach_client(b_id).unwrap();
-        host.feed(&hello).unwrap();
+        let (reply, _) = host.feed(&hello).unwrap();
         assert!(host.is_ready());
+        let (_, done) = client.feed(&reply).unwrap();
+        assert!(done.is_empty());
+        assert!(client.is_ready());
 
         let payload = vec![0xA5u8; 200 * 1024];
         let wire = client.send(&payload).unwrap();
@@ -244,10 +281,35 @@ mod tests {
     }
 
     #[test]
+    fn untrusted_host_handshake_is_rejected_without_reply() {
+        let (a_id, a_secret, b_id, b_secret) = pair();
+        let mut client = BtLink::new(a_id, a_secret, 244);
+        let mut host = BtLink::new(b_id, b_secret, 244);
+        let hello = client.attach_client(b_id).unwrap();
+        let err = host
+            .feed_authorized(&hello, |_| false)
+            .expect_err("untrusted peer must be rejected");
+        assert!(matches!(err, CoreError::Unauthorized(_)), "{err:?}");
+        assert!(!host.is_ready());
+        assert!(host.peer().is_none());
+
+        // 客户端收到非法回复帧必须重置链路并保持未就绪。
+        let mut forged = Vec::new();
+        forged.extend_from_slice(&4u32.to_be_bytes());
+        forged.extend_from_slice(b"junk");
+        assert!(client.feed(&forged).is_err());
+        assert!(!client.is_ready());
+        assert!(client.session_key().is_none());
+    }
+
+    #[test]
     fn send_requires_a_ready_link() {
-        let (a_id, a_secret, _, _) = pair();
+        let (a_id, a_secret, b_id, _) = pair();
         let mut link = BtLink::new(a_id, a_secret, 244);
         assert!(link.send(b"nope").is_err());
         assert!(!link.is_ready());
+        let _hello = link.attach_client(b_id).unwrap();
+        assert!(!link.is_ready(), "客户端必须等待主机 proof 验证");
+        assert!(link.send(b"still-nope").is_err());
     }
 }

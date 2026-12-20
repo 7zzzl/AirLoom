@@ -36,7 +36,7 @@ pub use node::{
     AirLoomCore, CoreCallbacks, CoreConfig, PeerSnapshot, RelaySetting, StatusSnapshot,
     TransferDirection, TransferState, TransferUpdate,
 };
-pub use pairing::{PairingPayload, TrustStore, TrustedPeer};
+pub use pairing::{NetworkPairPeer, PairingPayload, TrustStore, TrustedPeer};
 pub use protocol::{FileEntry, ImageTarget, NotificationMsg, TransferAction};
 pub use transport::{
     BtLink, ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind, WifiDirectOffer,

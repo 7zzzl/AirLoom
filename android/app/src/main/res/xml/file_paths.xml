@@ -2,6 +2,7 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="share" path="share/" />
     <cache-path name="clipboard" path="clipboard/" />
+    <cache-path name="clipboard_copy" path="clipboard_copy/" />
     <files-path name="files" path="." />
     <external-files-path name="external_files" path="." />
     <external-path name="external" path="Download/AirLoom/" />

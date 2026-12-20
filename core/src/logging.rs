@@ -5,6 +5,9 @@
 //! diagnostic dump without any network round-trip.
 
 use std::collections::VecDeque;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -73,18 +76,26 @@ impl RingLog {
     }
 
     /// Appends a record, evicting the oldest ones once the capacity is reached.
-    pub fn push(&self, level: LogLevel, target: impl Into<String>, message: impl Into<String>) {
+    /// Returns the formatted line for an optional on-disk sink.
+    pub fn push(
+        &self,
+        level: LogLevel,
+        target: impl Into<String>,
+        message: impl Into<String>,
+    ) -> String {
         let record = LogRecord {
             ts_ms: now_ms(),
             level,
             target: target.into(),
             message: message.into(),
         };
+        let line = record.format();
         let mut guard = self.records.lock().unwrap_or_else(|e| e.into_inner());
         while guard.len() >= self.capacity {
             guard.pop_front();
         }
         guard.push_back(record);
+        line
     }
 
     pub fn len(&self) -> usize {
@@ -129,6 +140,87 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+struct FileSink {
+    path: PathBuf,
+    file: File,
+    max_bytes: u64,
+    written: u64,
+}
+
+impl FileSink {
+    fn open(path: PathBuf, max_bytes: u64) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok(Self {
+            path,
+            file,
+            max_bytes: max_bytes.max(64 * 1024),
+            written,
+        })
+    }
+
+    fn append(&mut self, line: &str) {
+        let bytes = line.len() as u64 + 1;
+        if self.max_bytes > 0 && self.written > 0 && self.written + bytes > self.max_bytes {
+            self.rotate();
+        }
+        if writeln!(self.file, "{line}").is_ok() {
+            self.written = self.written.saturating_add(bytes);
+        }
+    }
+
+    fn rotate(&mut self) {
+        let old = self.path.with_file_name(format!(
+            "{}.old",
+            self.path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("airloom-core.log")
+        ));
+        let _ = fs::remove_file(&old);
+        if fs::rename(&self.path, &old).is_ok() {
+            if let Ok(file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+            {
+                self.file = file;
+                self.written = 0;
+            }
+        }
+    }
+}
+
+static FILE_LOG: OnceLock<Mutex<FileSink>> = OnceLock::new();
+
+/// Enables a bounded on-disk copy of the diagnostic log.
+///
+/// All records still go to the in-memory ring; the file lets later diagnosis
+/// tell whether a peer request arrived and how the Iroh transport/relay failed.
+/// The first call wins, matching [`init`].
+pub fn init_file_log(path: impl AsRef<Path>, max_bytes: u64) {
+    if FILE_LOG.get().is_some() {
+        return;
+    }
+    match FileSink::open(path.as_ref().to_path_buf(), max_bytes) {
+        Ok(sink) => {
+            let _ = FILE_LOG.set(Mutex::new(sink));
+        }
+        Err(err) => {
+            eprintln!("airloom: unable to open diagnostic log: {err}");
+        }
+    }
+}
+
+fn append_file_line(line: &str) {
+    if let Some(sink) = FILE_LOG.get() {
+        sink.lock().unwrap_or_else(|e| e.into_inner()).append(line);
+    }
+}
+
 static GLOBAL_LOG: OnceLock<RingLog> = OnceLock::new();
 
 /// Returns the process-wide log ring (1000 records by default).
@@ -144,7 +236,10 @@ pub fn init(capacity: usize) {
 }
 
 pub fn log(level: LogLevel, target: &str, message: impl Into<String>) {
-    global().push(level, target, message);
+    let line = global().push(level, target, message);
+    if FILE_LOG.get().is_some() {
+        append_file_line(&line);
+    }
 }
 
 /// Exports the process-wide diagnostics as text.

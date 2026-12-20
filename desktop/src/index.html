@@ -3,9 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AirLoom</title>
+    <title>轻络</title>
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="refine.css" />
+    <link rel="stylesheet" href="premium.css" />
   </head>
   <body>
     <div id="app" class="app">
@@ -39,6 +40,7 @@
       </header>
 
       <main class="content">
+        <div id="home-view" class="home-view">
         <section id="file-card" class="hero-card">
           <div id="drop-prompt" class="drop-prompt" aria-hidden="true">
             <span class="drop-prompt-icon">
@@ -70,23 +72,6 @@
               </svg>
             </button>
           </div>
-          <div id="file-body" class="file-body hidden">
-            <div class="file-toolbar">
-              <button id="file-back" class="tool-button" type="button" title="返回上级" aria-label="返回上级">
-                <svg viewBox="0 0 24 24" width="18" height="18"><path d="m15 18-6-6 6-6" /></svg>
-              </button>
-              <div id="breadcrumb" class="breadcrumb"></div>
-              <div class="toolbar-spacer"></div>
-              <button id="file-refresh" class="tool-button" type="button" title="刷新" aria-label="刷新">
-                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
-              </button>
-              <button id="file-view-toggle" class="tool-button" type="button" title="切换视图" aria-label="切换视图">
-                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
-              </button>
-              <button id="file-upload-inline" class="tool-button primary" type="button" title="上传文件">上传</button>
-            </div>
-            <div id="file-list" class="file-list"></div>
-          </div>
         </section>
 
         <section class="feed">
@@ -114,6 +99,35 @@
               <div class="empty-sub">手机与电脑的剪贴板和通知会出现在这里</div>
             </div>
           </div>
+        </section>
+        </div>
+
+        <section id="file-page" class="file-page hidden" aria-hidden="true" aria-label="文件浏览">
+          <header class="file-page-head">
+            <button id="file-back" class="file-back-btn" type="button" title="返回剪贴板与通知" aria-label="返回剪贴板与通知">
+              <svg viewBox="0 0 24 24" width="19" height="19"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <div class="file-title-slot">
+              <div id="file-dir-title" class="file-dir-title">全部目录</div>
+              <input id="file-search-input" class="file-search-input hidden" type="text" placeholder="搜索当前目录" autocomplete="off" />
+            </div>
+            <div class="file-toolbar-actions">
+              <button id="file-search" class="tool-button" type="button" title="搜索" aria-label="搜索">
+                <svg viewBox="0 0 24 24" width="17" height="17"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+              </button>
+              <button id="file-view-toggle" class="tool-button" type="button" title="切换视图" aria-label="切换视图">
+                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
+              </button>
+              <button id="file-upload-inline" class="tool-button primary" type="button" title="上传文件">上传</button>
+              <button id="file-refresh" class="tool-button" type="button" title="刷新" aria-label="刷新">
+                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
+              </button>
+            </div>
+          </header>
+          <div id="breadcrumb-bar" class="breadcrumb-bar file-page-crumbs">
+            <div id="breadcrumb" class="breadcrumb"></div>
+          </div>
+          <div id="file-list" class="file-list file-page-list"></div>
         </section>
       </main>
 
@@ -144,12 +158,14 @@
               </span>
             </button>
 
+            <div id="settings-save-hint" class="settings-save-hint" role="status" aria-live="polite"></div>
+
             <section class="group">
               <div class="group-head"><h3>同步与常用</h3></div>
               <div class="row">
                 <div class="row-text">
                   <span class="row-title">自动同步剪贴板</span>
-                  <span class="row-hint">双端复制文字或图片自动静默互传</span>
+                  <span class="row-hint">电脑复制自动到手机；手机复制后可用选中菜单、快捷设置磁贴或回到前台自动同步</span>
                 </div>
                 <label class="switch">
                   <input id="set-auto-clipboard" type="checkbox" />
@@ -166,6 +182,20 @@
                   <span class="switch-track"></span>
                 </label>
               </div>
+              <div id="set-notifications-dnd-wrap" class="sub-row-collapse" aria-hidden="true">
+                <div class="sub-row-inner">
+                  <div class="row sub-row">
+                    <div class="row-text">
+                      <span class="row-title">游戏或全屏时免打扰</span>
+                      <span class="row-hint">玩游戏或全屏看视频时静默收录，不弹出系统横幅</span>
+                    </div>
+                    <label class="switch">
+                      <input id="set-notifications-dnd" type="checkbox" />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
               <div class="row column">
                 <span class="row-title">默认下载目录</span>
                 <div class="row-inline">
@@ -175,7 +205,7 @@
               </div>
               <div class="row column">
                 <span class="row-title">本机名称</span>
-                <input id="set-device-name" class="input" type="text" placeholder="AirLoom Windows" />
+                <input id="set-device-name" class="input" type="text" placeholder="轻络 Windows" />
               </div>
             </section>
 
@@ -263,10 +293,17 @@
               </div>
             </section>
 
-            <div class="settings-actions">
-              <button id="save-settings" class="primary-button grow-save" type="button">保存设置</button>
-            </div>
-            <button id="settings-version-footer" class="settings-version-footer" type="button">AirLoom 0.1.0</button>
+            <section class="group">
+              <div class="group-head"><h3>本机数据清理</h3></div>
+              <div class="row column">
+                <span class="row-hint">清除本机配对数据、传输记录、配置、缓存目录及轻络防火墙入站规则；适用于绿色版彻底清理，操作不可恢复。</span>
+                <div class="row-inline">
+                  <button id="clear-local-data" class="danger-button" type="button">清除全部本机数据与防火墙规则</button>
+                </div>
+              </div>
+            </section>
+
+            <button id="settings-version-footer" class="settings-version-footer" type="button">轻络 0.1.0</button>
           </div>
 
           <div id="settings-history-body" class="overlay-body settings-scroll hidden">
@@ -292,30 +329,10 @@
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="m7 7 10 10M17 7 7 17" /></svg>
           </button>
         </div>
-        <p class="modal-hint">先点下方「打开系统蓝牙设置」，在 Windows 设置里把手机配对好（手机与电脑的系统配对框都点「配对/允许」）；再让手机扫描此二维码或输入下方 6 位配对码。配对完成后会自动连接</p>
+        <div class="qr-hint">请先在系统设置中完成手机与电脑的蓝牙配对，再扫码或输入配对码。</div>
         <img id="qr-image" class="qr-image" alt="配对二维码" />
-        <div id="qr-relay" class="qr-relay hidden"></div>
-        <div id="qr-code" class="qr-code">------</div>
+        <div id="qr-code" class="qr-code" role="button" tabindex="0" aria-label="点击数字复制配对码" title="点击复制">------</div>
         <div id="qr-status" class="qr-status hidden"></div>
-        <div id="qr-device" class="qr-device"></div>
-        <div class="modal-actions">
-          <button id="qr-bt-settings" class="small-button" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15"><path d="m7 7 10 10-5 5V2l5 5L7 17" /></svg>
-            打开系统蓝牙设置
-          </button>
-          <button id="qr-manual-connect" class="small-button" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M8 12h8M12 8v8" /></svg>
-            手动直连蓝牙
-          </button>
-          <button id="qr-copy" class="small-button" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></svg>
-            复制配对码
-          </button>
-          <button id="qr-refresh" class="small-button" type="button">
-            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></svg>
-            刷新配对码
-          </button>
-        </div>
       </div>
     </div>
 
@@ -343,15 +360,62 @@
     </div>
 
     <div id="card-menu-popover" class="card-menu-popover hidden" role="menu">
-      <button id="card-menu-pin" class="card-menu-item" type="button">置顶</button>
       <button id="card-menu-delete" class="card-menu-item danger" type="button">删除</button>
+    </div>
+
+    <div id="file-menu-popover" class="card-menu-popover hidden" role="menu"></div>
+
+    <div id="file-preview-modal" class="preview-overlay hidden" aria-hidden="true">
+      <div class="preview-shell">
+        <header class="preview-header">
+          <button id="preview-close" class="preview-circle-btn" type="button" title="返回" aria-label="返回">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <div class="preview-head-copy">
+            <div id="preview-title" class="preview-title"></div>
+            <div id="preview-subtitle" class="preview-subtitle"></div>
+          </div>
+          <div id="preview-head-actions" class="preview-head-actions"></div>
+        </header>
+        <div id="preview-body" class="preview-body"></div>
+        <div id="preview-bottom" class="preview-bottom-bar">
+          <button id="preview-primary" class="primary-button preview-primary-btn" type="button">保存到电脑</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="image-viewer-modal" class="viewer-overlay hidden" aria-hidden="true">
+      <div class="viewer-shell">
+        <header class="preview-header viewer-header">
+          <button id="viewer-close" class="preview-circle-btn" type="button" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="18" height="18"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <div class="preview-head-copy">
+            <div id="viewer-title" class="preview-title">图片预览</div>
+            <div id="viewer-subtitle" class="preview-subtitle"></div>
+          </div>
+          <div id="viewer-head-actions" class="preview-head-actions"></div>
+        </header>
+        <div id="viewer-stage" class="viewer-stage">
+          <img id="viewer-image" class="viewer-image hidden" alt="图片预览" draggable="false" />
+          <div id="viewer-loading" class="preview-state hidden">
+            <span class="preview-spinner" aria-hidden="true"></span>
+            <span class="preview-loading-text">正在加载图片…</span>
+          </div>
+          <div id="viewer-error" class="preview-state error hidden"></div>
+        </div>
+        <div id="viewer-bottom" class="preview-bottom-bar viewer-bottom-bar">
+          <div id="viewer-actions" class="viewer-actions hidden"></div>
+          <button id="viewer-primary" class="primary-button preview-primary-btn hidden" type="button">保存</button>
+        </div>
+      </div>
     </div>
 
     <div id="wfd-modal" class="modal hidden">
       <div class="modal-card wfd-card">
         <div class="wfd-head">
           <span class="wfd-spinner" aria-hidden="true"></span>
-          <h3>正在准备 Wi-Fi Direct 零流量通道…</h3>
+          <h3>正在准备近场直连零流量通道…</h3>
         </div>
         <p class="modal-hint">首次直连约需数秒，请保持手机亮屏且 Wi-Fi 开关已开启（无需连接路由器）</p>
         <div class="modal-actions">
@@ -371,10 +435,23 @@
       </div>
     </div>
 
+    <div id="zero-traffic-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="zero-traffic-title">
+      <div class="modal-card zero-traffic-card">
+        <h3 id="zero-traffic-title">无法零流量发送</h3>
+        <p id="zero-traffic-reason" class="modal-hint zero-traffic-reason"></p>
+        <button id="zero-traffic-details-toggle" class="zero-traffic-details-toggle" type="button" aria-expanded="false">查看技术详情</button>
+        <pre id="zero-traffic-details" class="zero-traffic-details hidden"></pre>
+        <div class="modal-actions zero-traffic-actions">
+          <button id="zero-traffic-cancel" class="small-button" type="button">取消</button>
+          <button id="zero-traffic-confirm" class="primary-button" type="button">改用中继发送</button>
+        </div>
+      </div>
+    </div>
+
     <div id="firewall-modal" class="modal hidden">
       <div class="modal-card firewall-card">
         <h3>放行网络防火墙</h3>
-        <p class="modal-hint">未放行公用网络防火墙可能导致零流量热点传输超时。点击“立即放行”将为当前 AirLoom 程序添加专用与公用网络的入站允许规则，需要一次管理员授权。</p>
+        <p class="modal-hint">未放行公用网络防火墙可能导致零流量热点传输超时。点击“立即放行”将为当前轻络程序添加专用与公用网络的入站允许规则，需要一次管理员授权。</p>
         <div class="modal-actions">
           <button id="firewall-later" class="small-button" type="button">暂不</button>
           <button id="firewall-allow" class="primary-button" type="button">立即放行</button>

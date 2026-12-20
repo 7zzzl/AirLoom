@@ -11,6 +11,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{BiStream, ChannelKind, ConnectionHandle, NodeId, Transport, TransportKind};
 use crate::error::{CoreError, Result};
+use crate::log_warn;
 use crate::protocol::ALPN;
 
 /// Connection attempt timeout.
@@ -234,16 +235,25 @@ impl Transport for IrohTransport {
     ) -> Result<Arc<dyn ConnectionHandle>> {
         let mut target = EndpointAddr::new(node_id);
         for raw in addrs {
-            let sock: SocketAddr = raw
-                .parse()
-                .map_err(|e| CoreError::transport(format!("bad direct address {raw}: {e}")))?;
-            target = target.with_ip_addr(sock);
+            match raw.parse::<SocketAddr>() {
+                Ok(sock) => target = target.with_ip_addr(sock),
+                Err(err) => {
+                    // A single stale/corrupt cached address must not abort the
+                    // whole dial (which would also drop the relay fallback).
+                    log_warn!(
+                        "iroh",
+                        "ignoring invalid cached direct address {raw}: {err}"
+                    );
+                }
+            }
         }
         if let Some(relay) = relay_url {
-            let url: RelayUrl = relay
-                .parse()
-                .map_err(|e| CoreError::transport(format!("bad relay url {relay}: {e}")))?;
-            target = target.with_relay_url(url);
+            match relay.parse::<RelayUrl>() {
+                Ok(url) => target = target.with_relay_url(url),
+                Err(err) => {
+                    log_warn!("iroh", "ignoring invalid cached relay url {relay}: {err}");
+                }
+            }
         }
         let fut = self.endpoint.connect(target, ALPN);
         let connection = tokio::time::timeout(CONNECT_TIMEOUT, fut)
@@ -282,56 +292,63 @@ impl IrohConnection {
     fn classify(&self) -> ChannelKind {
         let paths = self.conn.paths();
         let local_ips = self.local_ips();
-        let mut selected_kind: Option<ChannelKind> = None;
-        let mut has_any_ip = false;
-        let mut has_lan_ip = false;
-        let mut has_relay = false;
-        for path in paths.iter() {
-            match path.remote_addr() {
-                TransportAddr::Ip(sock) => {
-                    has_any_ip = true;
-                    let lan = is_lan_ip(sock.ip()) || is_same_subnet_any(sock.ip(), &local_ips);
-                    if lan {
-                        has_lan_ip = true;
-                    }
-                    if path.is_selected() {
-                        selected_kind = Some(if lan {
-                            ChannelKind::Lan
-                        } else {
-                            ChannelKind::RemoteP2p
-                        });
-                    }
-                }
-                TransportAddr::Relay(_) => {
-                    has_relay = true;
-                    if path.is_selected() {
-                        selected_kind = Some(ChannelKind::Relay);
-                    }
-                }
-                _ => {
-                    if path.is_selected() {
-                        selected_kind = Some(ChannelKind::RemoteP2p);
-                    }
-                }
+        // 只有 Iroh 实际选中的路径参与判定：未选中的局域网候选路径不能覆盖已选中的公网/中继路径。
+        classify_selected_paths(
+            paths.iter().map(|path| (path.remote_addr().clone(), path.is_selected())),
+            &local_ips,
+        )
+    }
+}
+
+fn classify_selected_paths(
+    paths: impl IntoIterator<Item = (TransportAddr, bool)>,
+    local_ips: &[IpAddr],
+) -> ChannelKind {
+    let mut selected: Option<ChannelKind> = None;
+    for (addr, is_selected) in paths {
+        if !is_selected {
+            continue;
+        }
+        let Some(candidate) = classify_selected_addr(&addr, local_ips) else {
+            continue;
+        };
+        selected = Some(match selected {
+            None => candidate,
+            Some(current) => preferred_selected_kind(current, candidate),
+        });
+    }
+    selected.unwrap_or(ChannelKind::Standby)
+}
+
+fn selected_kind_rank(kind: ChannelKind) -> u8 {
+    match kind {
+        ChannelKind::Lan | ChannelKind::LocalLan => 0,
+        ChannelKind::RemoteP2p => 1,
+        ChannelKind::Relay => 2,
+        _ => 3,
+    }
+}
+
+fn preferred_selected_kind(current: ChannelKind, candidate: ChannelKind) -> ChannelKind {
+    if selected_kind_rank(candidate) < selected_kind_rank(current) {
+        candidate
+    } else {
+        current
+    }
+}
+
+fn classify_selected_addr(addr: &TransportAddr, local_ips: &[IpAddr]) -> Option<ChannelKind> {
+    match addr {
+        TransportAddr::Ip(sock) => {
+            if is_lan_ip(sock.ip()) || is_same_subnet_any(sock.ip(), local_ips) {
+                Some(ChannelKind::Lan)
+            } else {
+                Some(ChannelKind::RemoteP2p)
             }
         }
-        // Hotspot / dual-stack stabilization: as long as a direct IP path is
-        // live (not solely Relay) and any open direct path is RFC1918,
-        // link-local (fe80::), or same-subnet, classify stably as `Lan` so a
-        // cellular public IPv6 path never causes `Lan <-> RemoteP2p` jitter.
-        if has_lan_ip && selected_kind != Some(ChannelKind::Relay) {
-            return ChannelKind::Lan;
-        }
-        if let Some(kind) = selected_kind {
-            return kind;
-        }
-        if has_any_ip {
-            ChannelKind::RemoteP2p
-        } else if has_relay {
-            ChannelKind::Relay
-        } else {
-            ChannelKind::Standby
-        }
+        TransportAddr::Relay(_) => Some(ChannelKind::Relay),
+        // 未知的自定义传输地址不能作为已确认直连路径的证据，避免把中继连接误标成 P2P。
+        _ => None,
     }
 }
 
@@ -469,6 +486,103 @@ mod tests {
     }
 
     #[test]
+    fn selected_path_classification_ignores_unselected_candidates() {
+        let locals: Vec<IpAddr> = vec!["192.168.1.10".parse().unwrap()];
+        let lan: TransportAddr = TransportAddr::Ip("192.168.1.20:4000".parse().unwrap());
+        let public: TransportAddr = TransportAddr::Ip("203.0.113.20:4000".parse().unwrap());
+        let relay: TransportAddr =
+            TransportAddr::Relay("https://relay.example.com".parse().unwrap());
+        assert_eq!(
+            classify_selected_addr(&lan, &locals),
+            Some(ChannelKind::Lan)
+        );
+        assert_eq!(
+            classify_selected_addr(&public, &locals),
+            Some(ChannelKind::RemoteP2p)
+        );
+        assert_eq!(
+            classify_selected_addr(&relay, &locals),
+            Some(ChannelKind::Relay)
+        );
+
+        // The old classifier upgraded a selected public path to Lan merely
+        // because an unselected LAN candidate was present. Reproduce that
+        // path list here: only the selected public entry may contribute.
+        let candidates = [(lan, false), (public, true)];
+        let selected: Vec<_> = candidates
+            .into_iter()
+            .filter(|(_, selected)| *selected)
+            .map(|(addr, _)| classify_selected_addr(&addr, &locals))
+            .collect();
+        assert_eq!(selected, vec![Some(ChannelKind::RemoteP2p)]);
+        assert_eq!(
+            selected
+                .last()
+                .copied()
+                .flatten()
+                .unwrap_or(ChannelKind::Standby),
+            ChannelKind::RemoteP2p
+        );
+        assert!(candidates_empty_selection_is_standby());
+    }
+
+    fn candidates_empty_selection_is_standby() -> bool {
+        let candidates: [(IpAddr, bool); 1] = [("192.168.1.20".parse().unwrap(), false)];
+        candidates
+            .into_iter()
+            .filter(|(_, selected)| *selected)
+            .map(|_| ChannelKind::Lan)
+            .next()
+            .unwrap_or(ChannelKind::Standby)
+            == ChannelKind::Standby
+    }
+
+    #[test]
+    fn selected_path_aggregation_distinguishes_direct_mixed_and_relay() {
+        let locals: Vec<IpAddr> = vec!["192.168.1.10".parse().unwrap()];
+        let lan: TransportAddr = TransportAddr::Ip("192.168.1.20:4000".parse().unwrap());
+        let public: TransportAddr = TransportAddr::Ip("203.0.113.20:4000".parse().unwrap());
+        let relay: TransportAddr =
+            TransportAddr::Relay("https://relay.example.com".parse().unwrap());
+
+        // 仅中继路径被选中：必须判为 Relay，而不能回退成 RemoteP2p。
+        assert_eq!(
+            classify_selected_paths(
+                [(lan.clone(), false), (relay.clone(), true)],
+                &locals
+            ),
+            ChannelKind::Relay
+        );
+        // 存在已选中直连 IP 与中继的混合路径：直连成功优先，公网直连显示远程 P2P。
+        assert_eq!(
+            classify_selected_paths(
+                [(relay.clone(), true), (public.clone(), true)],
+                &locals
+            ),
+            ChannelKind::RemoteP2p
+        );
+        // 同网段直连优先级高于公网 P2P 与中继。
+        assert_eq!(
+            classify_selected_paths(
+                [
+                    (relay.clone(), true),
+                    (public.clone(), true),
+                    (lan.clone(), true)
+                ],
+                &locals
+            ),
+            ChannelKind::Lan
+        );
+        assert_eq!(
+            classify_selected_paths(
+                [(relay.clone(), false), (public.clone(), false)],
+                &locals
+            ),
+            ChannelKind::Standby
+        );
+    }
+
+    #[test]
     fn default_config_binds_all_interfaces() {
         let cfg = IrohConfig::default();
         assert_eq!(cfg.bind_addr.ip().to_string(), "0.0.0.0");
@@ -510,8 +624,17 @@ mod tests {
         assert_eq!(dialed.remote_id(), server.local_id());
         assert_eq!(accepted.remote_id(), client.local_id());
         assert!(dialed.is_online());
-        // Loopback is a LAN path in the classifier.
-        assert_eq!(dialed.channel(), ChannelKind::Lan);
+        // Loopback is a LAN path once Iroh selects it. Path selection can be
+        // observed a few milliseconds after the connection future resolves.
+        let mut channel = dialed.channel();
+        for _ in 0..40 {
+            if channel == ChannelKind::Lan {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            channel = dialed.channel();
+        }
+        assert_eq!(channel, ChannelKind::Lan);
 
         // Round-trip a control frame over a stream.
         {

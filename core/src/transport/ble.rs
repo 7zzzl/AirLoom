@@ -212,6 +212,17 @@ impl BleReassembler {
         if len == 0 {
             return Err(CoreError::protocol("empty BLE fragment"));
         }
+        let encrypted = flags & FLAG_ENCRYPTED != 0;
+        if self.key.is_some() && !encrypted {
+            return Err(CoreError::protocol(
+                "plaintext BLE frame rejected after session key installation",
+            ));
+        }
+        if self.key.is_none() && encrypted {
+            return Err(CoreError::protocol(
+                "encrypted BLE frame without session key",
+            ));
+        }
 
         self.expire(now);
         if !self.entries.contains_key(&msg_id) {
@@ -251,7 +262,7 @@ impl BleReassembler {
         if payload.len() > self.max_message.saturating_add(64) {
             return Err(CoreError::protocol("reassembled BLE frame too large"));
         }
-        let plaintext = if entry.flags & FLAG_ENCRYPTED != 0 {
+        let plaintext = if encrypted {
             let key = self
                 .key
                 .ok_or_else(|| CoreError::protocol("encrypted BLE frame without session key"))?;
@@ -332,6 +343,29 @@ mod tests {
         let mut reassembler = BleReassembler::new();
         assert!(reassembler.push(&packets[0], now).unwrap().is_none());
         assert!(reassembler.push(&packets[0], now).is_err());
+    }
+
+    #[test]
+    fn rejects_plaintext_frames_once_session_key_is_installed() {
+        let now = Instant::now();
+        let key = [7u8; 32];
+        let plaintext = vec![0xA7u8; 64]; // 原始明文帧（不含 FLAG_ENCRYPTED）
+        let packets = BleFragmenter::new(64).fragment(&plaintext).unwrap();
+        let mut reassembler = BleReassembler::with_key(key);
+        let err = reassembler.push(&packets[0], now).unwrap_err();
+        assert!(
+            err.to_string().contains("plaintext"),
+            "unexpected error: {err}"
+        );
+
+        // 未安装密钥时拒绝携带加密标志的帧。
+        let encrypted = BleFragmenter::with_key(64, key).fragment(&plaintext).unwrap();
+        let mut plain_reassembler = BleReassembler::new();
+        let err = plain_reassembler.push(&encrypted[0], now).unwrap_err();
+        assert!(
+            err.to_string().contains("without session key"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

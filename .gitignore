@@ -13,6 +13,7 @@ dist/
 # Android / Gradle
 .gradle/
 android/local.properties
+android/app/.cxx/
 android/**/build/
 android/.kotlin/
 android/app/src/main/jniLibs/**/*.so
@@ -21,6 +22,7 @@ android/app/src/main/jniLibs/**/*.so
 *.aab
 *.jks
 *.keystore
+android/keystore.properties
 .toolchain/
 
 # IDE
@@ -36,3 +38,6 @@ Thumbs.db
 *.log
 airloom_data/
 .envprobe/
+
+# Local diagnostic reports (not for public release)
+/*诊断报告.md

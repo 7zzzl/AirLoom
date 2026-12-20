@@ -11,9 +11,19 @@ data class TransferHistoryItem(
     val sizeBytes: Long,
     val ts: Long = System.currentTimeMillis(),
     val direction: String, // "receive" or "send"
-    val channel: String,   // e.g. "局域网" / "蓝牙" / "Wi-Fi 直连" / "远程 P2P" / "中继"
+    val channel: String,   // e.g. "局域网" / "蓝牙" / "近场直连" / "远程 P2P" / "远程中继"
     val path: String? = null,
 )
+
+/** 将旧版本历史记录中的通道标签统一为当前文案。 */
+fun normalizeChannelLabel(raw: String): String = when (raw.trim()) {
+    "", "relay", "中继", "远程中继" -> if (raw.isBlank()) "远程通道" else "远程中继"
+    "remote_p2p", "远程 P2P" -> "远程 P2P"
+    "lan", "local_lan", "局域网" -> "局域网"
+    "bluetooth", "蓝牙" -> "蓝牙"
+    "wifi_direct", "Wi-Fi 直连", "近场直连" -> "近场直连"
+    else -> raw.trim()
+}
 
 class TransferHistoryStore private constructor(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -31,15 +41,22 @@ class TransferHistoryStore private constructor(context: Context) {
             val prev = current[idx]
             current[idx] = item.copy(
                 path = item.path?.takeIf { it.isNotBlank() } ?: prev.path,
-                channel = item.channel.takeIf { it.isNotBlank() } ?: prev.channel,
+                channel = normalizeChannelLabel(item.channel.takeIf { it.isNotBlank() } ?: prev.channel),
                 ts = prev.ts.coerceAtLeast(item.ts),
             )
         } else {
-            current.add(0, item)
+            current.add(0, item.copy(channel = normalizeChannelLabel(item.channel)))
             if (current.size > MAX_ITEMS) {
                 current.subList(MAX_ITEMS, current.size).clear()
             }
         }
+        persistLocked(current)
+        current.toList()
+    }
+
+    fun remove(id: String): List<TransferHistoryItem> = synchronized(lock) {
+        val current = ensureLoadedLocked()
+        current.removeAll { it.id == id }
         persistLocked(current)
         current.toList()
     }
@@ -62,7 +79,7 @@ class TransferHistoryStore private constructor(context: Context) {
                     sizeBytes = obj.optLong("sizeBytes", 0L),
                     ts = obj.optLong("ts", System.currentTimeMillis()),
                     direction = obj.optString("direction", "receive"),
-                    channel = obj.optString("channel", "远程"),
+                    channel = normalizeChannelLabel(obj.optString("channel")),
                     path = obj.optString("path").ifBlank { null },
                 )
             }
