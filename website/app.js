@@ -77,13 +77,22 @@
     });
   }
 
-  function initHeroDownloads() {
-    $$("[data-hero-download]").forEach((button) => {
-      const item = (cfg.downloads || []).find((entry) => entry.id === button.dataset.heroDownload);
-      if (!item || !item.url || isPlaceholderUrl(item.url)) return;
-      button.setAttribute("href", item.url);
-      button.setAttribute("target", "_blank");
-      button.setAttribute("rel", "noopener noreferrer");
+  function initDownloadScroll() {
+    const download = $("#download");
+    if (!download) return;
+
+    $$("[data-scroll-to-download]").forEach((trigger) => {
+      trigger.addEventListener("click", (event) => {
+        event.preventDefault();
+        const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        download.scrollIntoView({
+          behavior: reduceMotion ? "auto" : "smooth",
+          block: "start"
+        });
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, "", "#download");
+        }
+      });
     });
   }
 
@@ -350,8 +359,8 @@
   function init() {
     renderConfig();
     initLinks();
-    initHeroDownloads();
     renderDownloads();
+    initDownloadScroll();
     renderSizeBars();
     renderChangelog();
     initLaneFocus();
