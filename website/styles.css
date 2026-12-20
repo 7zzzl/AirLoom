@@ -2229,6 +2229,181 @@ html.reveal-ready .feature-card:not(.is-inview) .size-fill {
   transform: translateY(0);
 }
 
+/* ------------------------------ 页脚与联系入口 ------------------------------ */
+
+.site-footer {
+  position: relative;
+  z-index: 1;
+  margin-top: clamp(64px, 7vw, 92px);
+  padding-bottom: 30px;
+}
+
+.footer-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+}
+
+.footer-heading {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.contact-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 12px 14px;
+  width: 100%;
+  margin-top: 16px;
+}
+
+.contact-card {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 260px;
+  max-width: 100%;
+  padding: 12px 16px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 10px 24px -18px rgba(15, 23, 42, 0.18);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition:
+    transform 0.24s var(--ease-out),
+    border-color 0.22s ease,
+    background-color 0.22s ease,
+    box-shadow 0.26s ease;
+}
+
+.contact-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f1f3f7;
+  color: var(--ink-soft);
+  transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease;
+}
+
+.contact-icon .icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.55;
+}
+
+.contact-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.contact-name {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 620;
+  line-height: 1.4;
+}
+
+.contact-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.contact-value {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.contact-fake-email {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 18px;
+  line-height: 1.5;
+}
+
+.contact-emotes {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.contact-emote {
+  display: block;
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.contact-domain {
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .contact-card:hover {
+    border-color: var(--line-strong);
+    background: #ffffff;
+    transform: translateY(-2px);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 2px 4px rgba(15, 23, 42, 0.04),
+      0 16px 30px -18px rgba(15, 23, 42, 0.24);
+  }
+
+  .contact-card:hover .contact-icon {
+    border-color: rgba(79, 70, 229, 0.14);
+    background: #eef1f6;
+    color: var(--indigo);
+  }
+}
+
+.contact-card:active {
+  transform: translateY(0) scale(0.99);
+  transition-duration: 0.08s;
+}
+
+.footer-copyright {
+  margin-top: 20px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
 /* ------------------------------ 提示条 ------------------------------ */
 
 .toast {
@@ -2237,24 +2412,35 @@ html.reveal-ready .feature-card:not(.is-inview) .size-fill {
   bottom: 24px;
   z-index: 80;
   max-width: calc(100% - 32px);
-  padding: 10px 16px;
+  width: max-content;
+  padding: 10px 18px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
   border-radius: 999px;
-  background: rgba(20, 21, 24, 0.92);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--ink-soft);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
   text-align: center;
-  box-shadow: 0 14px 34px -14px rgba(15, 23, 42, 0.5);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 30px -12px rgba(15, 23, 42, 0.22),
+    0 24px 48px -28px rgba(15, 23, 42, 0.18);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 10px);
-  transition: opacity 0.24s ease, transform 0.32s var(--ease-out);
+  transform: translate(-50%, 14px) scale(0.94);
+  transform-origin: center bottom;
+  transition:
+    opacity 0.22s ease,
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, opacity;
 }
 
 .toast.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
 }
 
 /* ------------------------------ 滚动入场 ------------------------------ */
@@ -2910,6 +3096,26 @@ html.reveal-ready [data-reveal].is-inview {
     font-size: 13.4px;
     line-height: 1.78;
     word-break: normal;
+  }
+
+  .site-footer {
+    margin-top: 58px;
+    padding-bottom: 24px;
+  }
+
+  .footer-inner {
+    padding-top: 22px;
+  }
+
+  .contact-list {
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .contact-card {
+    width: 100%;
+    max-width: 360px;
+    min-width: 0;
   }
 
   .toast {

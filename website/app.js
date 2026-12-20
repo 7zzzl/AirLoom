@@ -49,6 +49,63 @@
     toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2600);
   }
 
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        // Fall through to the legacy copy path.
+      }
+    }
+
+    const previousFocus = doc.activeElement;
+    const area = doc.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-9999px";
+    area.style.opacity = "0";
+    doc.body.appendChild(area);
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+
+    let copied = false;
+    try {
+      copied = doc.execCommand("copy");
+    } catch (_) {
+      copied = false;
+    }
+    area.remove();
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      previousFocus.focus({ preventScroll: true });
+    }
+    return copied;
+  }
+
+  function initContacts() {
+    const email = ["su", "7zzzl.dev"].join("@");
+    const emailValue = $("[data-contact-email]");
+    if (emailValue) emailValue.textContent = email;
+
+    const copyButton = $('[data-contact-action="copy-developer-email"]');
+    if (copyButton) copyButton.setAttribute("aria-label", "复制开发者邮箱 " + email);
+
+    $$("[data-contact-action]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (button.dataset.contactAction === "copy-developer-email") {
+          const copied = await copyText(email);
+          showToast(copied ? "已复制邮箱地址" : "复制失败，请手动复制邮箱");
+          return;
+        }
+        if (button.dataset.contactAction === "friend-egg") {
+          showToast("该联系人正在摸鱼，暂不接收反馈");
+        }
+      });
+    });
+  }
+
   /* ------------------------------ 基础配置 ------------------------------ */
 
   function renderConfig() {
@@ -359,6 +416,7 @@
   function init() {
     renderConfig();
     initLinks();
+    initContacts();
     renderDownloads();
     initDownloadScroll();
     renderSizeBars();
